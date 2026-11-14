@@ -4,8 +4,8 @@
 the right shape for board 1, the wrong shape for boards 3 through 20. This is the
 condensed version: what to do per board, and what not to do again.
 
-**As of 2026-10-19:** 9 panels built of **20** (2 pads × 9 + 2 spares), so
-**11 to go**. Masters #1 and #2 built (five boards fabbed).
+**As of 2026-11-14:** all 20 panels soldered; 9 brought up in 2026-10, the
+10th to 20th (all 11 of the second batch) on 2026-11-14: stages 0–2 and SWD done on all of them, **stage 3 and the gameplay firmware still to do**. Masters #1 and #2 built (five boards fabbed).
 
 ---
 
@@ -85,9 +85,12 @@ just clean the RA joints.
 These were one-time questions about the *design*, and they are closed. Repeating
 them costs bench time and risks "re-opening" settled decisions.
 
-- **Stage 0 meter sweep** (`TP306` 35 mV, `TP302`, `TP301`, `RUN`). `TP306` in
-  particular answered whether the RP2040's internal pull-down parks the THVD1450
-  in receive. It does. Closed, and it dropped a rev-2 candidate.
+- **`TP306` (35 mV)**: answered whether the RP2040's internal pull-down parks
+  the THVD1450 in receive. It does. Closed, and it dropped a rev-2 candidate.
+  ⚠ **`TP302` (+5VDC, expect ~5.25 V), `TP301` (+3.3VDC) and `TP303` (`RUN`,
+  3.3 V) are per-board checks**, not first-board-only
+  (`docs/PANEL_BRINGUP.md` → "Stage 0"): meter them on every brain, USB
+  powered. (Corrected 2026-11-14: this line used to list them as closed.)
 - **The `p` pull-strength probe.** Answered; the rule stands.
 - **`ADC_DUMMY_READ = 0`.** Confirmed on hardware; keeps the full sample rate.
 - **Master `r`** (nine INT pins on one GPIO port, register `0x42000008`).
@@ -158,9 +161,18 @@ a USB-C host refuses to attach to an already-powered panel. Rev 1 needs no rewor
 | `s` | 12 V present; `TERM_SENSE` tracks `SW202` |
 | `d` | DIP reads the ID you set — **closed = 0, so ID 0 is all four switches ON** |
 | `f` | four channels, resting ~94–98, each FSR moves its own edge only |
-| `i` | INT pulses (meter the 8 s dwell phase, never the 1 Hz train) |
+| `i` | INT toggles: bare meter on the 8 s dwell phase (never the 1 Hz train) reads some mV released and 0 V asserted. **Connectivity only, no pull-up** (DECIDED 2026-11-14, below) |
 | `l` | all 25 LEDs light |
 | | pull USB: rail holds via `U304` |
+
+> **DECIDED 2026-11-14 (the user): the `i` check at bring-up uses a bare meter
+> and nothing else, no 3.3 V pull-up tacked on**, because it costs more than it
+> gives. A bare meter can't tell released (hi-Z) from asserted by level, only
+> floating mV from a driven 0 V, so it proves the GPIO22-to-connector path and
+> that the pin toggles. The released level against a real pull-up (the master's
+> 10 k) is proven at stage 3, on the bus. Precedent: board 2 skipped `i` and
+> proved INT with master #2. The full test (and why a bare reading proves
+> little) is `docs/PANEL_BRINGUP.md` → "INT".
 
 ⚠ **Run once on 12 V only**, or `U303` ships untested — VBUS at 5.25 V outranks
 the AMS1117 so the mux otherwise never selects it.

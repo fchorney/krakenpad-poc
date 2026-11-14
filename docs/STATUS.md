@@ -1,6 +1,6 @@
 # Project status
 
-**Last updated 2026-10-27.** This is the one page for "where is the project right
+**Last updated 2026-11-14.** This is the one page for "where is the project right
 now". Update it alongside any change that moves it (rules in `CLAUDE.md`).
 Detail lives in the docs it links.
 
@@ -16,7 +16,7 @@ Settled; every quantity in the project is sized to it.
 
 | | fabbed | assembled | brought up |
 |---|---|---|---|
-| Panel (carrier + brain) | 20 | **9** | 9, through every stage plus SWD (`docs/BRINGUP_LOG.md`) |
+| Panel (carrier + brain) | 20 | **9**, plus 11 more soldered (2026-11-13) | 9 through every stage plus SWD; **the all 11 new boards (`092F`, `2D2D`, `5F2D`, `6F2D`, `442D`, `822F`, `192F`, `712D`, `1B2D`, `352D`, `132F`) through stages 0–2 and SWD, 2026-11-14**; stage 3 (bus) and the gameplay firmware still to do (`docs/BRINGUP_LOG.md`) |
 | Master | 5 | **2** (master #1, #2) | both. Master #2 runs the bench pad |
 | Harness | — | **both pads** (2026-10-12) | **installed in the bench pad, 2026-10-22**: the stock electronics are out and ours are in |
 
@@ -182,7 +182,7 @@ DeadSync integration (the user, 2026-10-23): `docs/TIMESTAMPED_INPUT.md`.
   through four stalls of up to ~100 ms, each matching a Time Machine snapshot
   to the second (`docs/BRINGUP_LOG.md`). Not tested: the SDK's reader
   through a snapshot.
-- **11 panels still to assemble** (`docs/BUILD_CHECKLIST.md`).
+- **11 panels soldered (2026-11-13), all 11 through stages 0–2 and SWD** (2026-11-14; `352D` had a bridged West FSR socket, fixed). **Still to do for the 11: gameplay firmware and stage 3 on the bus** (IDs 0–8 for pad 2, the two spares set to 0 and 1) (`docs/BUILD_CHECKLIST.md`). **Bootloader checks V2, V3, V4 passed on `092F`**; V1 half (`'Q'` tag over the bus, stage 3); V5 and V6 not run (`docs/FIELD_UPDATE.md`).
 - **Harness, from the install (2026-10-22):** almost every cable is a little
   long (INT quite long); RS-485 master → `UL` (60 cm) is too short; the INT
   labels under heat-shrink make the panel end too stiff to plug in easily; the

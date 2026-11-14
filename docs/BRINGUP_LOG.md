@@ -39,6 +39,17 @@ up. **Done 2026-10-19 for boards 1–9** (master #2 section).
 | `DE6558A69776582F` | 2026-10-18 | ✅ | ✅ | ✅ | ✅ | ✅ | seventh brain; clean. Highest ADC offset so far (rest 108) |
 | `DE6558A697543C2F` | 2026-10-18 | ✅ | ✅ | ✅ | ✅ | ✅ | eighth brain; clean |
 | `DE6558A6977B342D` | 2026-10-18 | ✅ | ✅ | ✅ | ✅ | ✅ | ninth brain. First board flashed after the bootloader split: loading the bring-up image alone left it in BOOTSEL (see detail) |
+| `DE6558A6976B092F` | 2026-11 | ✅ | ✅ | ✅ | — | ✅ | tenth brain, **first of the second batch of 11**; sticker `092F`. Also the board V1–V4 of the bootloader checks were run on (`docs/FIELD_UPDATE.md`): V2, V3, V4 ✅, V1 half (`'Q'` waits for the bus). Gameplay firmware not loaded yet |
+| `DE6558A6977E2D2D` | 2026-11 | ✅ | ✅ | ✅ | — | ✅ | eleventh brain; sticker `2D2D`. Clean. DIP set to **ID 1** |
+| `DE6558A697965F2D` | 2026-11 | ✅ | ✅ | ✅ | — | ✅ | twelfth brain; sticker `5F2D`. Clean. DIP set to **ID 2**. 3.3 V rail reads 3.27–3.28 V, a little under the other boards (see detail) |
+| `DE6558A697966F2D` | 2026-11 | ✅ | ✅ | ✅ | — | ✅ | thirteenth brain; sticker `6F2D` (ID differs from `5F2D` by one digit: check the sticker). Clean. DIP set to **ID 3** |
+| `DE6558A6977B442D` | 2026-11 | ✅ | ✅ | ✅ | — | ✅ | fourteenth brain; sticker `442D` (one digit from the ninth brain's `342D` and the first board's `442F`: check the sticker). Clean. `p` read `0 0 0`. DIP set to **ID 4** |
+| `DE6558A69755822F` | 2026-11 | ✅ | ✅ | ✅ | — | ✅ | fifteenth brain; sticker `822F`. Clean. DIP set to **ID 5** |
+| `DE6558A6976C192F` | 2026-11 | ✅ | ✅ | ✅ | — | ✅ | sixteenth brain; sticker `192F` (one digit from `092F`: check the sticker). Clean. DIP set to **ID 6**. 3.3 V rail 3.27–3.28 V, as on `5F2D` |
+| `DE6558A6977A712D` | 2026-11 | ✅ | ✅ | ✅ | — | ✅ | seventeenth brain; sticker `712D`. Clean. DIP set to **ID 7**. `TP302` on 12 V only 4.952 V, the lowest of the batch (see detail) |
+| `DE6558A6977B1B2D` | 2026-11 | ✅ | ✅ | ✅ | — | ✅ | eighteenth brain; sticker `1B2D`. Clean. DIP set to **ID 8**. Highest ADC offset so far: empty sockets read **27**, East rests 109. `p` read `0 0 0` |
+| `DE6558A69785352D` | 2026-11 | ✅ | ✅ | ✅ | — | ✅ | nineteenth brain, **a spare**; sticker `352D` (one digit from `342D` and `3A2D`: check the sticker). **Assembly defect found at stage 1 and fixed: the two pins of the West FSR socket `J201` were bridged**, West read 4095. DIP set to **ID 0** (spare: duplicates the pad's ID 0) |
+| `DE6558A6976B132F` | 2026-11 | ✅ | ✅ | ✅ | — | ✅ | twentieth brain, **the second spare**; sticker `132F` (one digit from `192F`: check the sticker). Clean. DIP set to **ID 1** (duplicates the pad's ID 1). `p` read `0 0 0` |
 
 ### Masters
 
@@ -654,6 +665,503 @@ on). See master #2 → "2026-10-19 — nine panels on one bus".
 ### Still open for this board
 
 - South, West and East FSR connectors not yet exercised with a sensor.
+
+## `DE6558A6976B092F` — tenth brain
+
+**2026-11-14.** Blank brain, blank carrier (not identified; sticker `092F` on
+both). Bring-up build Oct 20 2026 11:57:28, tag **`93D2A7E3`**, loaded behind the
+USB bootloader image `panel_boot_usb.uf2` (Oct 20 11:53). First board through the
+bootloader checks V1–V4.
+
+### Stage 0 and 1 — brain alone on USB
+
+| check | result | verdict |
+|---|---|---|
+| blank board on USB | enumerated as `RP2 Boot` | ✅ |
+| `TP302` / `TP301` / `TP303`, USB, board running | **5.252 / 3.311 / 3.307 V** | ✅ |
+| `v` sysclk / JEDEC | 125 MHz / `EF 40 16` | ✅ |
+| `w` | write/verify **PASS**, capacity **PASS** (no aliasing, 4 MB) | ✅ |
+| `s` | `12V ABSENT`, DIP 15, not terminated, FSR 18 / 19 / 19 / 19 | ✅ |
+| `p` (carrier mated, 12 V off) | `0 0 1` | record only |
+
+### Bootloader checks (`docs/FIELD_UPDATE.md` → "Validation")
+
+| | result |
+|---|---|
+| V1 | `panel_boot_usb.uf2` then the bring-up image over USB, `reboot`: boots, banner correct. **Half done:** `'Q'` reporting the bootloader tag needs the bus (stage 3) |
+| V2 | slot A header sector (`0x10006000`–`0x10007000`) erased with `picotool erase -r`, reset: enumerates as `RP2 Boot` ✅. Reloaded V1, boots |
+| V3 | the USB image with byte `0x10` of boot2 flipped (`0xD8` → `0x27`), loaded at `0x10000000`, reset: enumerates as `RP2 Boot` ✅. Reloaded V1, boots |
+| V4 | SWD restore with OpenOCD: `program panel_boot_usb.bin 0x10000000 verify`, then `program panel_bringup.elf verify reset exit`: both **Verified OK**, boots, same tag and ID ✅ |
+
+### SWD — `J209`
+
+`swd_check.py` first failed with `DAP init failed` (5 MHz and 1 MHz): **the probe
+was on `J209` backwards**. After turning it round: DPIDR `0x0bc12477`, both cores,
+CHIP_ID `0x20002927` ✅.
+
+### Stage 2 — carrier mated, 12 V
+
+| check | result | verdict |
+|---|---|---|
+| `SENSE_12V` | present | ✅ |
+| `s` → `TERM_SENSE` | not terminated ↔ **TERMINATED** with `SW202`, back again | ✅ |
+| `d` | `0 → 8 → 12 → 14 → 15` and back as the four switches went OFF one by one, left to right, then back ON: one bit per step, bit 3 first, ON = 0 | ✅ |
+| FSR, East (the only one fitted) | rests **99–100**, press peak **4013**; S/W/N stayed 18–20 (empty sockets) | ✅ |
+| `l` | all 25 LEDs good (the user) | ✅ |
+| `i` | bare meter, no pull-up (see `docs/BUILD_CHECKLIST.md`): some mV released, solid 0 V asserted (the user, said of every board in this batch; per-board numbers not recorded) | ✅ connectivity only |
+| USB unplugged, 12 V live, then rails | **`TP301` 3.311 V / `TP302` 4.991 V** on 12 V only | ✅ `U303` and `U302` in regulation (earlier boards: 4.965–5.034 V) |
+
+Not observed: a reset during the USB-out hand-over (the console goes with USB),
+and a cold start on 12 V only as a separate step. The rails reading correctly with
+no USB shows the `U303` path carries the board.
+
+### Bench-method notes
+
+- Step 3 of the plan said to unplug USB and plug it back in with 12 V on. That
+  hits the VBUS back-drive (connect USB before 12 V), so the USB pull was done
+  one-way. To get back to USB, take 12 V off first.
+- A serial capture that waits for newlines hangs on `f`: the stream separates
+  records with `\r`.
+
+### Still open for this board
+
+- Gameplay firmware not loaded; stage 3 (bus, `'Q'` tag, unique ID) not run.
+- South, West and North FSR connectors not exercised with a sensor.
+- Carrier not identified, DIP at ID 0 and `SW202` not terminated for now.
+
+## `DE6558A6977E2D2D` — eleventh brain
+
+**2026-11-14.** Blank brain and carrier (carrier not identified; sticker `2D2D`
+on both). Same images as `092F`: bring-up build Oct 20 2026 11:57:28, tag
+`93D2A7E3`, behind `panel_boot_usb.uf2`. V1–V4 not repeated (done on `092F`).
+
+### Stage 0 and 1 — brain alone on USB
+
+| check | result | verdict |
+|---|---|---|
+| blank board on USB | enumerated as `RP2 Boot` | ✅ |
+| rails on USB, carrier mated | **3.305 / 5.254 / 3.302 V** (`TP301` / `TP302` / `TP303`, as read out by the user in that order) | ✅ |
+| `v` sysclk / JEDEC | 125 MHz / `EF 40 16` | ✅ |
+| `w` | write/verify **PASS**, capacity **PASS** (no aliasing, 4 MB) | ✅ |
+| `s` | `12V ABSENT`, DIP 15 (carrier's all-OFF), not terminated, FSR 15 / 16 / 15 / **97** | ✅ |
+| `p` | `0 0 1` | record only |
+
+### Stage 2 — carrier mated, USB then 12 V
+
+| check | result | verdict |
+|---|---|---|
+| `s`, 12 V on | good (the user) | ✅ |
+| `d` | good (the user); DIP set to **ID 1** | ✅ |
+| `SW202` | `TERM_SENSE` tracks (the user) | ✅ |
+| FSR, East | rests **97**, press **~4000**, no crosstalk | ✅ |
+| `l` | all 25 LEDs good | ✅ |
+| `i` | bare meter, no pull-up: some mV released, solid 0 V asserted (the user; per-board numbers not recorded) | ✅ connectivity only |
+| 12 V only, USB out: `TP301` / `TP302` | **3.306 V / 4.987 V** (the user first reported 4.907, then corrected it) | ✅ in regulation (boards so far 4.965–5.034 V) |
+
+### SWD — `J209`
+
+Probe attached after the first `swd_check` run, which failed with `DAP init
+failed` because it wasn't connected (bench-method miss, not a board fault).
+With it connected, on 12 V only: DPIDR `0x0bc12477`, both cores, CHIP_ID
+`0x20002927` ✅.
+
+### Still open for this board
+
+- Gameplay firmware not loaded; stage 3 not run (bus, `'Q'` tag).
+- South, West and North FSR connectors not exercised with a sensor.
+- Carrier not identified; the DIP-by-position toggle and `i`'s dwell value were
+  not recorded.
+
+## `DE6558A697965F2D` — twelfth brain
+
+**2026-11-14.** Blank brain and carrier (carrier not identified; sticker `5F2D`
+on both). Same images as `092F`: bring-up tag `93D2A7E3`. V1–V4 not repeated.
+
+### Stage 0 and 1 — brain alone on USB
+
+| check | result | verdict |
+|---|---|---|
+| blank board on USB | enumerated as `RP2 Boot` | ✅ |
+| rails on USB, carrier mated | **`TP301` 3.274 / `TP302` 5.254 / `TP303` 3.271 V** | ✅ (3.3 V rail a little under the other boards' 3.29–3.31 V) |
+| `v` sysclk / JEDEC | 125 MHz / `EF 40 16` | ✅ |
+| `w` | write/verify **PASS**, capacity **PASS** (no aliasing, 4 MB) | ✅ |
+| `s` | `12V ABSENT`, DIP 15 (carrier's all-OFF), not terminated, FSR 12 / 11 / 12 / **93** | ✅ |
+| `p` | `0 0 1` | record only |
+
+### SWD — `J209`
+
+Probe attached from the start: DPIDR `0x0bc12477`, both cores, CHIP_ID
+`0x20002927` ✅.
+
+### Stage 2 — carrier mated, USB then 12 V
+
+| check | result | verdict |
+|---|---|---|
+| `s`, 12 V on | good (the user) | ✅ |
+| `d` | good (the user); DIP set to **ID 2** | ✅ |
+| `SW202` | `TERM_SENSE` tracks (the user) | ✅ |
+| FSR, East | rests **93**, press **~4000**, no crosstalk | ✅ |
+| `l` | all 25 LEDs good | ✅ |
+| `i` | bare meter, no pull-up: **0 V** asserted, some mV released (the user) | ✅ connectivity only |
+| 12 V only, USB out: `TP301` / `TP302` | **3.278 V / 5.034 V** | ✅ in regulation; 3.3 V a little under the others, same as on USB (3.274) |
+
+### Still open for this board
+
+- Gameplay firmware not loaded; stage 3 not run (bus, `'Q'` tag).
+- South, West and North FSR connectors not exercised with a sensor.
+- Carrier not identified.
+- 3.27–3.28 V on `TP301` is consistent across both power sources and with
+  `TP303`; not checked against the `U302` datasheet tolerance.
+
+## `DE6558A697966F2D` — thirteenth brain
+
+**2026-11-14.** Blank brain and carrier (carrier not identified; sticker `6F2D`
+on both). Same images as `092F`: bring-up tag `93D2A7E3`. V1–V4 not repeated.
+⚠ Its ID is `…7966F2D` and the previous board's is `…7965F2D`: the stickers
+`6F2D` and `5F2D` are one digit apart.
+
+### Stage 0 and 1 — brain alone on USB
+
+| check | result | verdict |
+|---|---|---|
+| blank board on USB | enumerated as `RP2 Boot` | ✅ |
+| rails on USB, carrier mated | **`TP301` 3.305 / `TP302` 5.254 / `TP303` 3.302 V** | ✅ |
+| `v` sysclk / JEDEC | 125 MHz / `EF 40 16` | ✅ |
+| `w` | write/verify **PASS**, capacity **PASS** (no aliasing, 4 MB) | ✅ |
+| `s` | `12V ABSENT`, DIP 15 (carrier's all-OFF), not terminated, FSR 18 / 17 / 17 / **99** | ✅ |
+| `p` | `0 0 1` | record only |
+
+### SWD — `J209`
+
+Probe attached from the start: DPIDR `0x0bc12477`, both cores, CHIP_ID
+`0x20002927` ✅.
+
+### Stage 2 — carrier mated, USB then 12 V
+
+| check | result | verdict |
+|---|---|---|
+| `s`, 12 V on | good (the user) | ✅ |
+| `d` | good (the user); DIP set to **ID 3** | ✅ |
+| `SW202` | `TERM_SENSE` tracks (the user) | ✅ |
+| FSR, East | rests **100**, press **~4000**, no crosstalk | ✅ |
+| `l` | all 25 LEDs good | ✅ |
+| `i` | bare meter, no pull-up: some mV released, solid 0 V held down (the user) | ✅ connectivity only |
+| 12 V only, USB out: `TP301` / `TP302` | **3.307 V / 5.021 V** | ✅ in regulation |
+
+### Still open for this board
+
+- Gameplay firmware not loaded; stage 3 not run (bus, `'Q'` tag).
+- South, West and North FSR connectors not exercised with a sensor.
+- Carrier not identified.
+
+## `DE6558A6977B442D` — fourteenth brain
+
+**2026-11-14.** Blank brain and carrier (carrier not identified; sticker `442D`
+on both). Same images as `092F`: bring-up tag `93D2A7E3`. V1–V4 not repeated.
+⚠ Its sticker is one digit from the ninth brain's `342D` (`…77B342D`) and the
+first board's `442F` (`…9754442F`).
+
+### Stage 0 and 1 — brain alone on USB
+
+| check | result | verdict |
+|---|---|---|
+| blank board on USB | enumerated as `RP2 Boot` | ✅ |
+| rails on USB, carrier mated | **`TP301` 3.305 / `TP302` 5.254 / `TP303` 3.302 V** | ✅ |
+| `v` sysclk / JEDEC | 125 MHz / `EF 40 16` | ✅ |
+| `w` | write/verify **PASS**, capacity **PASS** (no aliasing, 4 MB) | ✅ |
+| `s` | `12V ABSENT`, DIP 15 (carrier's all-OFF), not terminated, FSR 13 / 13 / 14 / **96** | ✅ |
+| `p` | **`0 0 0`** (the previous three read `0 0 1`: pull-up strength varies by chip) | record only |
+
+### SWD — `J209`
+
+Probe attached from the start: DPIDR `0x0bc12477`, both cores, CHIP_ID
+`0x20002927` ✅.
+
+### Stage 2 — carrier mated, USB then 12 V
+
+| check | result | verdict |
+|---|---|---|
+| `s`, 12 V on | good (the user) | ✅ |
+| `d` | good (the user); DIP set to **ID 4** | ✅ |
+| `SW202` | `TERM_SENSE` tracks (the user) | ✅ |
+| FSR, East | rests **96**, press **~4000**, no crosstalk | ✅ |
+| `l` | all 25 LEDs good | ✅ |
+| `i` | bare meter, no pull-up: some mV released, solid 0 V held down (the user) | ✅ connectivity only |
+| 12 V only, USB out: `TP301` / `TP302` | **3.305 V / 5.013 V** | ✅ in regulation |
+
+### Still open for this board
+
+- Gameplay firmware not loaded; stage 3 not run (bus, `'Q'` tag).
+- South, West and North FSR connectors not exercised with a sensor.
+- Carrier not identified.
+
+## `DE6558A69755822F` — fifteenth brain
+
+**2026-11-14.** Blank brain and carrier (carrier not identified; sticker `822F`
+on both). Same images as `092F`: bring-up tag `93D2A7E3`. V1–V4 not repeated.
+
+### Stage 0 and 1 — brain alone on USB
+
+| check | result | verdict |
+|---|---|---|
+| blank board on USB | enumerated as `RP2 Boot` | ✅ |
+| rails on USB, carrier mated | **`TP301` 3.310 / `TP302` 5.254 / `TP303` 3.308 V** | ✅ |
+| `v` sysclk / JEDEC | 125 MHz / `EF 40 16` | ✅ |
+| `w` | write/verify **PASS**, capacity **PASS** (no aliasing, 4 MB) | ✅ |
+| `s` | `12V ABSENT`, DIP 15 (carrier's all-OFF), not terminated, FSR 20 / 20 / 18 / **101** | ✅ |
+| `p` | `0 0 1` | record only |
+
+### SWD — `J209`
+
+Probe attached from the start: DPIDR `0x0bc12477`, both cores, CHIP_ID
+`0x20002927` ✅.
+
+### Stage 2 — carrier mated, USB then 12 V
+
+| check | result | verdict |
+|---|---|---|
+| `s`, 12 V on | good (the user) | ✅ |
+| `d` | good (the user); DIP set to **ID 5** | ✅ |
+| `SW202` | `TERM_SENSE` tracks (the user) | ✅ |
+| FSR, East | rests **101**, press **~4000**, no crosstalk | ✅ |
+| `l` | all 25 LEDs good | ✅ |
+| `i` | bare meter, no pull-up: some mV released, solid 0 V held down (the user) | ✅ connectivity only |
+| 12 V only, USB out: `TP301` / `TP302` | **3.312 V / 5.041 V** | ✅ in regulation |
+
+### Still open for this board
+
+- Gameplay firmware not loaded; stage 3 not run (bus, `'Q'` tag).
+- South, West and North FSR connectors not exercised with a sensor.
+- Carrier not identified.
+
+## `DE6558A6976C192F` — sixteenth brain
+
+**2026-11-14.** Blank brain and carrier (carrier not identified; sticker `192F`
+on both). Same images as `092F`: bring-up tag `93D2A7E3`. V1–V4 not repeated.
+⚠ Its sticker is one digit from the first board of this batch, `092F`
+(`…76B092F`).
+
+### Stage 0 and 1 — brain alone on USB
+
+| check | result | verdict |
+|---|---|---|
+| blank board on USB | enumerated as `RP2 Boot` | ✅ |
+| rails on USB, carrier mated | **`TP301` 3.274 / `TP302` 5.255 / `TP303` 3.271 V** | ✅ (3.3 V rail a little under most boards' 3.29–3.31 V, identical to `5F2D`) |
+| `v` sysclk / JEDEC | 125 MHz / `EF 40 16` | ✅ |
+| `w` | write/verify **PASS**, capacity **PASS** (no aliasing, 4 MB) | ✅ |
+| `s` | `12V ABSENT`, DIP 15 (carrier's all-OFF), not terminated, FSR 12 / 13 / 14 / **96** | ✅ |
+| `p` | `0 0 1` | record only |
+
+### SWD — `J209`
+
+Probe attached from the start: DPIDR `0x0bc12477`, both cores, CHIP_ID
+`0x20002927` ✅.
+
+### Stage 2 — carrier mated, USB then 12 V
+
+| check | result | verdict |
+|---|---|---|
+| `s`, 12 V on | good (the user) | ✅ |
+| `d` | good (the user); DIP set to **ID 6** | ✅ |
+| `SW202` | `TERM_SENSE` tracks (the user) | ✅ |
+| FSR, East | rests **96**, press **~4000**, no crosstalk | ✅ |
+| `l` | all 25 LEDs good | ✅ |
+| `i` | bare meter, no pull-up: some mV released, solid 0 V held down (the user) | ✅ connectivity only |
+| 12 V only, USB out: `TP301` / `TP302` | **3.276 V / 5.037 V** | ✅ in regulation; 3.3 V a little under most boards, same as on USB |
+
+### Still open for this board
+
+- Gameplay firmware not loaded; stage 3 not run (bus, `'Q'` tag).
+- South, West and North FSR connectors not exercised with a sensor.
+- Carrier not identified.
+- The 3.27–3.28 V `TP301` reading now appears on two boards (`5F2D`, `192F`),
+  consistent on USB and 12 V; not checked against the `U302` datasheet
+  tolerance.
+
+## `DE6558A6977A712D` — seventeenth brain
+
+**2026-11-14.** Blank brain and carrier (carrier not identified; sticker `712D`
+on both). Same images as `092F`: bring-up tag `93D2A7E3`. V1–V4 not repeated.
+
+### Stage 0 and 1 — brain alone on USB
+
+| check | result | verdict |
+|---|---|---|
+| blank board on USB | enumerated as `RP2 Boot` | ✅ |
+| rails on USB, carrier mated | **`TP301` 3.311 / `TP302` 5.254 / `TP303` 3.307 V** | ✅ |
+| `v` sysclk / JEDEC | 125 MHz / `EF 40 16` | ✅ |
+| `w` | write/verify **PASS**, capacity **PASS** (no aliasing, 4 MB) | ✅ |
+| `s` | `12V ABSENT`, DIP 15 (carrier's all-OFF), not terminated, FSR 16 / 15 / 16 / **98** | ✅ |
+| `p` | `0 0 1` | record only |
+
+### SWD — `J209`
+
+Probe attached from the start: DPIDR `0x0bc12477`, both cores, CHIP_ID
+`0x20002927` ✅.
+
+### Stage 2 — carrier mated, USB then 12 V
+
+| check | result | verdict |
+|---|---|---|
+| `s`, 12 V on | good (the user) | ✅ |
+| `d` | good (the user); DIP set to **ID 7** | ✅ |
+| `SW202` | `TERM_SENSE` tracks (the user) | ✅ |
+| FSR, East | rests **97**, press **~4000**, no crosstalk | ✅ |
+| `l` | all 25 LEDs good | ✅ |
+| `i` | bare meter, no pull-up: some mV released, solid 0 V held down (the user) | ✅ connectivity only |
+| 12 V only, USB out: `TP301` / `TP302` | **3.311 V / 4.952 V** | ✅ in regulation; `TP302` is the lowest of the batch (others 4.987–5.041 V) and just under the first nine boards' 4.965–5.034 V |
+
+### Still open for this board
+
+- Gameplay firmware not loaded; stage 3 not run (bus, `'Q'` tag).
+- South, West and North FSR connectors not exercised with a sensor.
+- Carrier not identified.
+- `TP302` 4.952 V on 12 V only: 13 mV under the lowest earlier board. Not an
+  observed fault; not checked against the AMS1117-5.0 datasheet tolerance.
+
+## `DE6558A6977B1B2D` — eighteenth brain
+
+**2026-11-14.** Blank brain and carrier (carrier not identified; sticker `1B2D`
+on both). Same images as `092F`: bring-up tag `93D2A7E3`. V1–V4 not repeated.
+This is the ninth board of the batch, so IDs 0–8 are now all used once.
+
+### Stage 0 and 1 — brain alone on USB
+
+| check | result | verdict |
+|---|---|---|
+| blank board on USB | enumerated as `RP2 Boot` | ✅ |
+| rails on USB, carrier mated | **`TP301` 3.298 / `TP302` 5.254 / `TP303` 3.295 V** | ✅ |
+| `v` sysclk / JEDEC | 125 MHz / `EF 40 16` | ✅ |
+| `w` | write/verify **PASS**, capacity **PASS** (no aliasing, 4 MB) | ✅ |
+| `s` | `12V ABSENT`, DIP 15 (carrier's all-OFF), not terminated, FSR **27 / 27 / 27 / 109** | ✅ (see below) |
+| `p` | `0 0 0` | record only |
+
+**ADC offset.** The three empty sockets read **27**, against 11–20 on the
+other boards of this batch, and East reads 109 with a sensor. That is about 10
+counts of offset on all four channels together, so it belongs to this chip's ADC
+and not to a sensor or a solder joint. It is above the 0–23 empty-socket range
+quoted in `CLAUDE.md` (taken from nine earlier boards) but still under the
+panel firmware's 50-count empty-socket cut-off, and 109 sits inside the 85–114
+resting range measured in the pad. Same family as `DE6558A697545C2F`'s
+negative offset and `DE6558A69776582F`'s rest of 108.
+
+### SWD — `J209`
+
+Probe attached from the start: DPIDR `0x0bc12477`, both cores, CHIP_ID
+`0x20002927` ✅.
+
+### Stage 2 — carrier mated, USB then 12 V
+
+| check | result | verdict |
+|---|---|---|
+| `s`, 12 V on | good (the user) | ✅ |
+| `d` | good (the user); DIP set to **ID 8** | ✅ |
+| `SW202` | `TERM_SENSE` tracks (the user) | ✅ |
+| FSR, East | rests **109**, press **~4000**, no crosstalk | ✅ |
+| `l` | all 25 LEDs good | ✅ |
+| `i` | bare meter, no pull-up: some mV released, solid 0 V held down (the user) | ✅ connectivity only |
+| 12 V only, USB out: `TP301` / `TP302` | **3.300 V / 5.008 V** | ✅ in regulation |
+
+### Still open for this board
+
+- Gameplay firmware not loaded; stage 3 not run (bus, `'Q'` tag).
+- South, West and North FSR connectors not exercised with a sensor.
+- Carrier not identified.
+
+## `DE6558A69785352D` — nineteenth brain (a spare)
+
+**2026-11-14.** Blank brain and carrier (carrier not identified; sticker `352D`
+on both). Same images as `092F`: bring-up tag `93D2A7E3`. V1–V4 not repeated.
+⚠ Its sticker is one digit from `342D` (`…77B342D`) and `3A2D` (`…77E3A2D`).
+A spare, so its DIP ID (0) duplicates another panel's: keep it off a bus that
+already has an ID 0.
+
+### 🔧 Assembly defect: West FSR socket bridged
+
+At stage 1 the first `s` read FSR **South 20 / West 4095 / North 21 / East
+102**. West at full scale means its divider junction was held at 3.3 V. The user
+found the two pins of the West socket (`J201`) shorted by solder and cleared the
+bridge; re-read: **20 / 20 / 20 / 102**, West at the empty-socket level. Nothing
+else on the board was affected (South and North empty-socket values were normal
+throughout; SWD, `w` and flash were unaffected). A hand-soldered JST PH joint,
+so a bench-method finding, not a design one. None of the other boards of this
+batch showed it (West 11–27 at stage 1 on every one).
+
+### Stage 0 and 1 — brain alone on USB
+
+| check | result | verdict |
+|---|---|---|
+| blank board on USB | enumerated as `RP2 Boot` | ✅ |
+| rails on USB, carrier mated | **`TP301` 3.302 / `TP302` 5.255 / `TP303` 3.298 V** | ✅ |
+| `v` sysclk / JEDEC | 125 MHz / `EF 40 16` | ✅ |
+| `w` | write/verify **PASS**, capacity **PASS** (no aliasing, 4 MB) | ✅ |
+| `s` | `12V ABSENT`, DIP 15 (carrier's all-OFF), not terminated, FSR 20 / **4095** / 21 / 102 → **20 / 20 / 20 / 102** after the fix | ✅ after the fix |
+| `p` | `0 0 1` | record only |
+
+### SWD — `J209`
+
+Probe attached from the start: DPIDR `0x0bc12477`, both cores, CHIP_ID
+`0x20002927` ✅ (before and after the `J201` fix).
+
+### Stage 2 — carrier mated, USB then 12 V
+
+| check | result | verdict |
+|---|---|---|
+| `s`, 12 V on | good (the user) | ✅ |
+| `d` | good (the user); DIP set to **ID 0** | ✅ |
+| `SW202` | `TERM_SENSE` tracks (the user) | ✅ |
+| FSR, East | rests **102**, press **~4000**, no crosstalk | ✅ |
+| `l` | all 25 LEDs good | ✅ |
+| `i` | bare meter, no pull-up: some mV released, solid 0 V held down (the user) | ✅ connectivity only |
+| 12 V only, USB out: `TP301` / `TP302` | **3.303 V / 5.039 V** | ✅ in regulation |
+
+### Still open for this board
+
+- Gameplay firmware not loaded; stage 3 not run (bus, `'Q'` tag).
+- South, West and North FSR connectors not exercised with a sensor (West is
+  the one that had the bridge).
+- Carrier not identified.
+
+## `DE6558A6976B132F` — twentieth brain (the second spare)
+
+**2026-11-14.** Blank brain and carrier (carrier not identified; sticker `132F`
+on both). Same images as `092F`: bring-up tag `93D2A7E3`. V1–V4 not repeated.
+⚠ Its sticker is one digit from `192F` (`…76C192F`). A spare, so its DIP ID (1)
+duplicates another panel's: keep it off a bus that already has an ID 1.
+
+### Stage 0 and 1 — brain alone on USB
+
+| check | result | verdict |
+|---|---|---|
+| blank board on USB | enumerated as `RP2 Boot` | ✅ |
+| rails on USB, carrier mated | **`TP301` 3.289 / `TP302` 5.254 / `TP303` 3.286 V** | ✅ |
+| `v` sysclk / JEDEC | 125 MHz / `EF 40 16` | ✅ |
+| `w` | write/verify **PASS**, capacity **PASS** (no aliasing, 4 MB) | ✅ |
+| `s` | `12V ABSENT`, DIP 15 (carrier's all-OFF), not terminated, FSR 10 / 11 / 11 / **93** | ✅ |
+| `p` | `0 0 0` | record only |
+
+### SWD — `J209`
+
+Probe attached from the start: DPIDR `0x0bc12477`, both cores, CHIP_ID
+`0x20002927` ✅.
+
+### Stage 2 — carrier mated, USB then 12 V
+
+| check | result | verdict |
+|---|---|---|
+| `s`, 12 V on | good (the user) | ✅ |
+| `d` | good (the user); DIP set to **ID 1** | ✅ |
+| `SW202` | `TERM_SENSE` tracks (the user) | ✅ |
+| FSR, East | rests **93**, press **~4000**, no crosstalk | ✅ |
+| `l` | all 25 LEDs good | ✅ |
+| `i` | bare meter, no pull-up: some mV released, solid 0 V held down (the user) | ✅ connectivity only |
+| 12 V only, USB out: `TP301` / `TP302` | **3.291 V / 5.041 V** | ✅ in regulation |
+
+### Still open for this board
+
+- Gameplay firmware not loaded; stage 3 not run (bus, `'Q'` tag).
+- South, West and North FSR connectors not exercised with a sensor.
+- Carrier not identified.
 
 ## master #1
 
