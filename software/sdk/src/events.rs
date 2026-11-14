@@ -37,6 +37,18 @@ pub enum Event {
         panel: u8,
         present: bool,
     },
+    /// A config from [`Pad::queue_config`](crate::Pad::queue_config) was
+    /// saved on the master, which pushes it to the panels
+    /// ([`Event::ConfigResult`] per panel follows).
+    ConfigSaved {
+        player: u8,
+    },
+    /// A queued config couldn't be written;
+    /// [`Pad::last_config_error`](crate::Pad::last_config_error) says why.
+    /// [`Pad::config`](crate::Pad::config) is back to the last one saved.
+    ConfigSaveFailed {
+        player: u8,
+    },
     /// Where a panel's config now stands, with the CRC of the config the panel
     /// reported running (compare [`PanelConfig::crc`](crate::PanelConfig::crc)).
     ConfigResult {

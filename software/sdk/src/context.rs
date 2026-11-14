@@ -374,6 +374,78 @@ mod tests {
     }
 
     #[test]
+    fn queued_configs_coalesce_into_one_write() {
+        let bus = FakeBus::new();
+        bus.plug("a", FakeMaster::default());
+        let ctx = context(&bus);
+        assert_eq!(next(&ctx), Event::PadConnected { player: 0 });
+        let pad = ctx.pad(0).unwrap();
+        let mut c = PadConfig::default();
+        for press in [940, 950, 960] {
+            c.panels[4].channels[0].press = press;
+            pad.queue_config(&c).unwrap();
+            assert_eq!(pad.config(), Some(c));
+            assert!(pad.config_pending());
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(bus.with("a", |m| m.config_writes), 0, "written too soon");
+        until(&ctx, |e| *e == Event::ConfigSaved { player: 0 });
+        assert_eq!(bus.with("a", |m| m.config_writes), 1);
+        assert_eq!(bus.with("a", |m| PadConfig::from_bytes(&m.config)), Some(c));
+        assert!(!pad.config_pending());
+        assert_eq!(pad.config(), Some(c));
+
+        // One the master would refuse is refused at once.
+        c.panels[0].channels[0].release = 2000;
+        assert_eq!(
+            pad.queue_config(&c),
+            Err(crate::error::Error::InvalidConfig {
+                panel: 0,
+                channel: 0
+            })
+        );
+    }
+
+    #[test]
+    fn flush_writes_a_queued_config_now_and_only_once() {
+        let bus = FakeBus::new();
+        bus.plug("a", FakeMaster::default());
+        let ctx = context(&bus);
+        assert_eq!(next(&ctx), Event::PadConnected { player: 0 });
+        let pad = ctx.pad(0).unwrap();
+        let mut c = PadConfig::default();
+        c.panels[1].channels[2].press = 990;
+        pad.queue_config(&c).unwrap();
+        pad.flush_config().unwrap();
+        assert_eq!(bus.with("a", |m| m.config_writes), 1);
+        assert!(!pad.config_pending());
+        std::thread::sleep(Duration::from_millis(1300));
+        assert_eq!(bus.with("a", |m| m.config_writes), 1, "written twice");
+        pad.flush_config().unwrap();
+        assert_eq!(bus.with("a", |m| m.config_writes), 1);
+    }
+
+    #[test]
+    fn a_failed_queued_write_is_reported_and_config_reverts() {
+        let bus = FakeBus::new();
+        bus.plug("a", FakeMaster::default());
+        let ctx = context(&bus);
+        assert_eq!(next(&ctx), Event::PadConnected { player: 0 });
+        let pad = ctx.pad(0).unwrap();
+        let mut c = PadConfig::default();
+        c.panels[4].channels[3].press = 999;
+        pad.queue_config(&c).unwrap();
+        bus.unplug("a");
+        until(&ctx, |e| *e == Event::ConfigSaveFailed { player: 0 });
+        assert_eq!(
+            pad.last_config_error(),
+            Some(crate::error::Error::Disconnected)
+        );
+        assert_eq!(pad.config(), Some(PadConfig::default()));
+        assert!(!pad.config_pending());
+    }
+
+    #[test]
     fn telemetry_lands_in_the_snapshot() {
         let bus = FakeBus::new();
         bus.plug(

@@ -11,4 +11,5 @@ publish.workspace = true
 krakenpad = { path = "../../sdk", features = ["sim"] }
 # The latest release when the app was started (2026-10-27), pinned exactly
 # (docs/HOST_SOFTWARE.md → versions).
-eframe = "=0.37.0"
+eframe = { version = "=0.37.0", features = ["persistence"] }
+serde = { version = "1", features = ["derive"] }

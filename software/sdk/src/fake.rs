@@ -30,6 +30,8 @@ pub(crate) struct FakeMaster {
     /// Stop answering commands.
     pub silent: bool,
     pub led_frames: usize,
+    /// Set config commands that were saved.
+    pub config_writes: usize,
     // Internal; visible only so tests can write `..Default::default()`.
     pub config: [u8; BLOCK_LEN],
     pub host_seen: bool,
@@ -52,6 +54,7 @@ impl Default for FakeMaster {
             high_speed: true,
             silent: false,
             led_frames: 0,
+            config_writes: 0,
             config: PadConfig::default().to_bytes(),
             host_seen: false,
             stream_on: false,
@@ -227,6 +230,7 @@ impl FakeMaster {
             }
         }
         self.config.copy_from_slice(&a[1..]);
+        self.config_writes += 1;
         self.was_reset = false;
         // As the master: answering panels drop to waiting, then the response,
         // then each panel confirms once its push comes round.

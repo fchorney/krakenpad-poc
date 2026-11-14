@@ -51,7 +51,7 @@ pub mod sim;
 mod transport;
 
 pub use config::{
-    ADC_MAX, CONFIG_VERSION, ChannelConfig, DEFAULT_PRESS, DEFAULT_RELEASE, NUM_CHANNELS,
+    ADC_MAX, CAL_MAX, CONFIG_VERSION, ChannelConfig, DEFAULT_PRESS, DEFAULT_RELEASE, NUM_CHANNELS,
     NUM_PANELS, PadConfig, PanelConfig,
 };
 pub use context::Context;

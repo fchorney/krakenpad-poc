@@ -28,6 +28,9 @@ use crate::transport::Link;
 const TIMEOUT: Duration = Duration::from_secs(1);
 /// Set and reset config save to the master's EEPROM first.
 const SAVE_TIMEOUT: Duration = Duration::from_secs(3);
+/// A queued config is written once edits stop for this long
+/// (`docs/HOST_SOFTWARE.md` → "Config app").
+const CONFIG_WRITE_DELAY: Duration = Duration::from_secs(1);
 /// The master blocks ~0.7 s running it.
 const SELF_TEST_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long the reader blocks in one read before it checks for shutdown.
@@ -129,6 +132,18 @@ impl PadState {
     }
 }
 
+/// Config edits from [`Pad::queue_config`] waiting for their write.
+#[derive(Default)]
+struct QueuedConfig {
+    /// The latest edit, not yet being written.
+    waiting: Option<PadConfig>,
+    /// The edit being written now.
+    in_flight: Option<PadConfig>,
+    last_edit: Option<Instant>,
+    writer_running: bool,
+    last_error: Option<Error>,
+}
+
 struct Pending {
     txn: u8,
     tx: SyncSender<Result<Vec<u8>>>,
@@ -157,6 +172,11 @@ pub(crate) struct PadShared {
     events: Arc<EventQueue>,
     reader: Mutex<Option<JoinHandle<()>>>,
     stats: Counters,
+    queued: Mutex<QueuedConfig>,
+    queued_cv: Condvar,
+    /// Held from taking a queued config until its write is answered, so
+    /// writes reach the master in the order they were queued.
+    write_lock: Mutex<()>,
 }
 
 impl PadShared {
@@ -186,6 +206,9 @@ impl PadShared {
             events,
             reader: Mutex::new(None),
             stats: Counters::default(),
+            queued: Mutex::new(QueuedConfig::default()),
+            queued_cv: Condvar::new(),
+            write_lock: Mutex::new(()),
         });
         let p = pad.clone();
         let handle = thread::Builder::new()
@@ -542,10 +565,131 @@ impl Pad {
     }
 
     /// The config as last read or written by this SDK (at connect, then by
-    /// [`Pad::get_config`], [`Pad::set_config`] or [`Pad::reset_config`]).
-    /// None if the master speaks another config version.
+    /// [`Pad::get_config`], [`Pad::set_config`] or [`Pad::reset_config`]),
+    /// or the latest one queued with [`Pad::queue_config`] until it is
+    /// written. None if the master speaks another config version.
     pub fn config(&self) -> Option<PadConfig> {
-        self.inner.state.lock().unwrap().config
+        let q = self.inner.queued.lock().unwrap();
+        q.waiting
+            .or(q.in_flight)
+            .or(self.inner.state.lock().unwrap().config)
+    }
+
+    /// Queues `config` for writing and returns at once: for edits made
+    /// continuously, such as a slider being dragged. It is written once edits
+    /// stop for about a second, so a drag costs one save; each write's result
+    /// arrives as [`Event::ConfigSaved`] or [`Event::ConfigSaveFailed`].
+    /// [`Pad::config`] returns the queued config meanwhile.
+    ///
+    /// Errors here are the ones [`Pad::set_config`] would find before
+    /// sending. Today a write is a save, so the panels take the change when
+    /// it is written; a master that can apply without saving will let them
+    /// take it at once (`docs/HOST_SOFTWARE.md` → "Config app").
+    ///
+    /// **Not during gameplay**, as [`Pad::set_config`].
+    pub fn queue_config(&self, config: &PadConfig) -> Result<()> {
+        self.check_config(config)?;
+        let mut q = self.inner.queued.lock().unwrap();
+        q.waiting = Some(*config);
+        q.last_edit = Some(Instant::now());
+        self.inner.queued_cv.notify_all();
+        if !q.writer_running {
+            let pad = self.clone();
+            thread::Builder::new()
+                .name("krakenpad-config-writer".into())
+                .spawn(move || pad.config_writer())
+                .map_err(|e| Error::Hid(format!("could not start the config writer: {e}")))?;
+            q.writer_running = true;
+        }
+        Ok(())
+    }
+
+    /// Writes a queued config now instead of after the delay, and waits for
+    /// it: for a program about to close. Ok if nothing was queued.
+    pub fn flush_config(&self) -> Result<()> {
+        let _order = self.inner.write_lock.lock().unwrap();
+        let Some(config) = self.take_queued() else {
+            return Ok(());
+        };
+        self.write_queued(config)
+    }
+
+    /// A queued config is waiting or being written.
+    pub fn config_pending(&self) -> bool {
+        let q = self.inner.queued.lock().unwrap();
+        q.waiting.is_some() || q.in_flight.is_some()
+    }
+
+    /// Why the last queued write failed; cleared by the next one that works.
+    pub fn last_config_error(&self) -> Option<Error> {
+        self.inner.queued.lock().unwrap().last_error.clone()
+    }
+
+    /// Runs while there are queued edits; [`Pad::queue_config`] starts it.
+    fn config_writer(&self) {
+        let mut q = self.inner.queued.lock().unwrap();
+        loop {
+            let Some(last) = q.last_edit.filter(|_| q.waiting.is_some()) else {
+                q.writer_running = false;
+                return;
+            };
+            let due = last + CONFIG_WRITE_DELAY;
+            let now = Instant::now();
+            if now < due {
+                q = self.inner.queued_cv.wait_timeout(q, due - now).unwrap().0;
+                continue;
+            }
+            drop(q);
+            {
+                let _order = self.inner.write_lock.lock().unwrap();
+                // flush_config may have taken it meanwhile.
+                if let Some(config) = self.take_queued() {
+                    let _ = self.write_queued(config);
+                }
+            }
+            q = self.inner.queued.lock().unwrap();
+        }
+    }
+
+    fn take_queued(&self) -> Option<PadConfig> {
+        let mut q = self.inner.queued.lock().unwrap();
+        let config = q.waiting.take()?;
+        q.in_flight = Some(config);
+        Some(config)
+    }
+
+    /// Call with `write_lock` held.
+    fn write_queued(&self, config: PadConfig) -> Result<()> {
+        let result = self.set_config(&config);
+        let mut q = self.inner.queued.lock().unwrap();
+        q.in_flight = None;
+        q.last_error = result.clone().err();
+        drop(q);
+        let player = self.player();
+        self.inner.events.push(match result {
+            Ok(()) => Event::ConfigSaved { player },
+            Err(_) => Event::ConfigSaveFailed { player },
+        });
+        self.inner.events.wake();
+        result
+    }
+
+    /// What [`Pad::set_config`] checks before sending.
+    fn check_config(&self, config: &PadConfig) -> Result<()> {
+        let master = self.info().config_version;
+        if master != CONFIG_VERSION {
+            return Err(Error::ConfigVersion {
+                master,
+                sdk: CONFIG_VERSION,
+            });
+        }
+        if let Some((panel, channel)) = config.first_invalid() {
+            return Err(Error::InvalidConfig {
+                panel: panel as u8,
+                channel: channel as u8,
+            });
+        }
+        Ok(())
     }
 
     pub fn stats(&self) -> PadStats {
@@ -575,19 +719,8 @@ impl Pad {
     /// song is playing, so this is the caller's responsibility
     /// (`docs/PANEL_CONFIG.md`).
     pub fn set_config(&self, config: &PadConfig) -> Result<()> {
+        self.check_config(config)?;
         let master = self.info().config_version;
-        if master != CONFIG_VERSION {
-            return Err(Error::ConfigVersion {
-                master,
-                sdk: CONFIG_VERSION,
-            });
-        }
-        if let Some((panel, channel)) = config.first_invalid() {
-            return Err(Error::InvalidConfig {
-                panel: panel as u8,
-                channel: channel as u8,
-            });
-        }
         let mut args = vec![CONFIG_VERSION];
         args.extend_from_slice(&config.to_bytes());
         let r = self.inner.command(cmd::SET_CONFIG, &args, SAVE_TIMEOUT)?;

@@ -6,8 +6,12 @@ use std::time::Duration;
 use eframe::egui::{self, RichText};
 use krakenpad::sim::Simulator;
 
+use crate::sensors::SensorsPage;
 use crate::sim_window::SimWindow;
 use crate::{overview, worker};
+
+/// Storage key for the named sensor groups.
+const GROUPS_KEY: &str = "sensor-groups";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -33,6 +37,7 @@ pub struct App {
     sdk: Result<Arc<krakenpad::Context>, String>,
     shared: Arc<Mutex<worker::Shared>>,
     page: Page,
+    sensors: SensorsPage,
     sim: Option<SimWindow>,
     /// Dev aid: `KRAKENPAD_SCREENSHOT=out.bmp` saves the window once it has
     /// settled, then quits, for checking a layout without the screen.
@@ -53,7 +58,18 @@ impl App {
         App {
             sdk,
             shared,
-            page: Page::Overview,
+            // Dev aid with the screenshot: KRAKENPAD_PAGE=sensors opens there.
+            page: match std::env::var("KRAKENPAD_PAGE").as_deref() {
+                Ok("sensors") => Page::Sensors,
+                Ok("lights") => Page::Lights,
+                Ok("updates") => Page::Updates,
+                _ => Page::Overview,
+            },
+            sensors: SensorsPage::new(
+                cc.storage
+                    .and_then(|s| eframe::get_value(s, GROUPS_KEY))
+                    .unwrap_or_default(),
+            ),
             sim: sim.map(SimWindow::new),
             screenshot: std::env::var("KRAKENPAD_SCREENSHOT").ok(),
         }
@@ -61,6 +77,19 @@ impl App {
 }
 
 impl eframe::App for App {
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        eframe::set_value(storage, GROUPS_KEY, &self.sensors.groups);
+    }
+
+    /// An edit queued in the last second would otherwise be lost.
+    fn on_exit(&mut self) {
+        if let Ok(sdk) = &self.sdk {
+            for pad in sdk.pads() {
+                let _ = pad.flush_config();
+            }
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         egui::Panel::left("sections")
             .resizable(false)
@@ -102,9 +131,7 @@ impl eframe::App for App {
                 }
                 egui::ScrollArea::vertical().show(ui, |ui| match self.page {
                     Page::Overview => overview::show(ui, &pads, &self.shared.lock().unwrap()),
-                    Page::Sensors => {
-                        not_built(ui, "Sensors", "Live sensors and thresholds, with groups.")
-                    }
+                    Page::Sensors => self.sensors.show(ui, &pads),
                     Page::Lights => not_built(ui, "Lights", "LED modes and animations."),
                     Page::Updates => not_built(ui, "Updates", "Master and panel firmware."),
                 });

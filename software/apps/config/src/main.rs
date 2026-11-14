@@ -4,7 +4,9 @@
 //!     cargo run -p krakenpad-config -- --sim       (simulated pads, no hardware)
 
 mod app;
+mod groups;
 mod overview;
+mod sensors;
 mod sim_window;
 mod worker;
 
@@ -53,6 +55,8 @@ fn main() -> eframe::Result {
 fn demo_pads() -> Simulator {
     let sim = Simulator::new();
     sim.plug(SimPad::default());
+    // A foot resting on P1's C, so the sensor bars show something.
+    sim.set_load(0, 4, [300, 220, 260, 180]);
     let mut sensors = [0; 9];
     for p in [1, 3, 4, 5, 7] {
         sensors[p] = 0x0F;

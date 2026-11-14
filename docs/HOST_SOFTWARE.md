@@ -228,6 +228,16 @@ the same day): tests, clippy and fmt clean without the flag.
 `set_led_mode`, `self_test`, `zero_counters`, `send_led_frame`, `clock_probe`.
 The doc comments carry the "not during gameplay" rule for saving.
 
+**Queued config writes (2026-10-27), for edits made continuously:**
+`Pad::queue_config` returns at once and the SDK writes the latest config once
+edits stop for 1 s, on a thread of its own, so a slider drag costs one save;
+`Pad::config` returns the queued one meanwhile. Results arrive as
+`Event::ConfigSaved` / `ConfigSaveFailed` (`Pad::last_config_error` says why;
+`config` then reverts to the last saved). `flush_config` writes a queued one at
+once (a program closing), `config_pending` says one is waiting. Writes reach
+the master in the order queued. Today each write is a set config, a save; the
+"apply now, save later" split waits on the master ("Config app" → saving).
+
 **Simulated pads (feature `sim`, 2026-10-27):** `krakenpad::sim::Simulator`
 puts the test fake master behind a real `Context` (`Simulator::context()`), so
 an app runs the SDK's own code with no hardware. Its panels stream 50 Hz
@@ -238,9 +248,11 @@ sensors. Off by default, so games don't build it; the config app turns it on.
 The fake master's termination check now follows DR's presence (the switch is
 on DR, last in chain order).
 
-**Tests:** 25 plus the doc example, 20 runs clean in a row. With `sim`, two
-more (a held panel presses and releases by the config; a silenced panel and an
-unplug reach the SDK as events): 31 in all. The fake master
+**Tests:** 25 plus the doc example, 20 runs clean in a row. Queued writes,
+three more (edits coalesce into one write after the delay; a flush writes once,
+at once; a failed write is reported and the config reverts): 32. With `sim`,
+two more (a held panel presses and releases by the config; a silenced panel and
+an unplug reach the SDK as events): 34. The fake master
 shares the SDK's reading of the protocol, so it can't catch a misreading of the
 firmware; the bench does that. **First run on the pad:** `cargo run --example
 monitor` from `software/` prints events and live FSR values
@@ -272,8 +284,8 @@ default wgpu renderer). Run it from `software/` with
 `cargo run -p krakenpad-config`, or **`cargo run -p krakenpad-config -- --sim`
 for simulated pads** (below).
 
-**As built (2026-10-27):** a sidebar (Overview, Sensors, Lights, Updates; only
-Overview has content) and the **Overview**: every connected pad as a card, side
+**As built (2026-10-27):** a sidebar (Overview, Sensors, Lights, Updates;
+Lights and Updates are empty) and the **Overview**: every connected pad as a card, side
 by side. Each card has the master's firmware and build, its USB speed (at Full
 Speed, the measured LED-frame cost) and packet sizes, a 3×3 grid of the panels
 (lit while pressed, dimmed while not answering, outlined when a panel's config
@@ -286,14 +298,35 @@ reset", unsaved console edits and bus passthrough. An event log sits below.
   window only reads what it leaves, so it never waits on a master. While a pad
   is connected the window redraws at ~30 Hz for live telemetry, which has no
   event to wake it.
+- **Sensors:** every pad side by side, each panel with its four sensors as
+  live bars (W, N, S, E; calibrated 0–1000, lit while pressed) and each
+  sensor's press and release lines; hovering a bar shows its raw value, tare
+  and thresholds. Below, the editor for one pad (P1/P2 buttons; "apply edits
+  to every pad" is a checkbox): a row per group with a release/press double
+  slider (a band shows the spread where sensors differ; dragging sets them
+  all), the two values, and ±10 nudges that keep differences. The built-in
+  groups are All, Up, Center, Cardinals (L, R, D) and Corners. Click a sensor
+  to select it, shift- or cmd-click to add or remove one, click a panel's name
+  for all four, or "select every W/N/S/E sensor"; the selection gets its own
+  row and can be saved as a named group. **Named groups are kept on this PC**
+  (eframe's storage), not on the pad. Edits go through `queue_config`: the
+  card says "Saving…" until the write lands, about a second after the last
+  change, and the app flushes a pending one when it closes. Unpopulated
+  sensors are drawn empty and skipped by every edit. Not built: inner/outer
+  sensor shortcuts, editing `populated`/`enabled`, config files.
+  - **Open question:** at the default 905/930 on a 0–1000 scale, both lines
+    and both slider handles sit within the top 10%, almost on top of each
+    other.
 - **Simulated pads, `--sim`:** two pads from the SDK's simulator (feature
   `sim`, "Built" above): P1 as it should be, and P2 at Full Speed, with DR not
   answering, sensors only on U, L, C, R and D, and a master that lost its
-  config. A **Simulator** window plugs and unplugs each pad's USB, presses a
+  config; P1 has a light weight resting on C, so its bars show something. A
+  **Simulator** window plugs and unplugs each pad's USB, presses a
   panel while the mouse holds it (at a chosen weight), and makes a panel stop
   or start answering (right-click).
 - **Dev aid:** `KRAKENPAD_SCREENSHOT=out.bmp` saves the window ~2 s after
-  start, then quits. eframe's own screenshot hook works only with its glow
+  start, then quits; `KRAKENPAD_PAGE=sensors` (or `lights`, `updates`) opens
+  on that page. eframe's own screenshot hook works only with its glow
   renderer.
 
 **UI decisions** (the user, 2026-10-27):
@@ -345,7 +378,9 @@ reset", unsaved console edits and bus passthrough. An event log sits below.
   since the SDK refuses a master on another. The pacing lives in the SDK
   (applies coalesced, then the delayed save), so deadsync gets it too; the
   results arrive as events. Unsaved changes are lost if the master loses
-  power within that second. Not built.
+  power within that second. **The delayed write is built**
+  (`Pad::queue_config`, 2026-10-27; today it is a set config, a save); the
+  master's apply and save commands are not.
 - ~~**DECIDED: saves work the way stock's do.**~~ Superseded by the item
   above the same night, because the pad would only catch up once a second
   while a slider moves. Kept for the reasoning: every config
