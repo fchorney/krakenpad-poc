@@ -57,6 +57,7 @@ up. **Done 2026-10-19 for boards 1–9** (master #2 section).
 |---|---|---|---|---|---|---|
 | **master #1** | 2026-09-08 | ✅ | ✅ INT | — | `20432520` (ex-prototype) | SMD hand-soldered with Sn42Bi57Ag1; INT path proven end to end with one panel; `r` closed the single-GPIO-port open item |
 | **master #2** | 2026-10-02 | ✅ | ✅ INT | ✅ | `19755070` (new) | all-leaded build: Chip Quik Sn63/Pb37 paste through the printed stencils, no added flux. `S` bus fault found and fixed in master firmware 2026-10-02; first two-panel bus, see below. **Eight-panel bus and bus updates 2026-10-18; nine-panel bus, gameplay firmware and USB joystick 2026-10-19** |
+| **master #3** | 2026-11 | ✅ (board-local only) | not run | — | `19740330` (new) | the second production master, for the second pad. Stage 1 board-local checks `n`, `N`, `D`, `j` pass; not yet on the bus. Player-ID DIP set to **0 (P1)**. `U` underglow check deferred to install |
 
 ## `DE6558A69754442F` — first board
 
@@ -2961,3 +2962,43 @@ snapshot the same way isn't tested.
   Works; it was a viewing problem (retest 2026-10-22, above).
 - ~~**Underglow with a real strip**~~ passed 2026-10-05 (above). Only the
   unreproduced first-run glitch remains, and the bit-bang has never been scoped.
+
+
+## master #3
+
+**2026-11-14.** The second production master: master #1 is the prototype,
+master #2 the first production board (installed in the pad upstairs, wired as
+that pad's master, player ID 1), and this is #3, for the second pad. Fitted
+Teensy serial **`19740330`**, new (not the same module as #1's `20432520` or
+#2's `19755070`). Master firmware built with `firmware/master/build.sh upload`
+at repo commit `88c91c4`; it enumerated as `KrakenPad` on
+`/dev/cu.usbmodem197403301`.
+
+**What is recorded and what is not.** The user's account is that the board
+itself was checked before and the Teensy is the only new part; there is no
+earlier record of that in this log, so the table below is only what was run
+and read on 2026-11-14, plus three facts the user then gave: **`R1` and `R2`
+are not populated** (as they should be), **the Teensy's VUSB↔VIN bridge is
+intact**, and **`TP4` (`+5VDC_USB`) reads 5.145 V**. Not recorded: assembly date
+and solder alloy.
+
+### Stage 1 — master alone, USB only
+
+| check | result | verdict |
+|---|---|---|
+| upload, enumerate | builds (flash 84,660 B), enumerates as `KrakenPad`, High Speed | ✅ |
+| `n` | all nine INT lines HIGH (idle) | ✅ |
+| `N` | **PASS: all nine external pull-ups present**, `RN1.2`–`RN1.10` | ✅ |
+| `D` | **player ID 0 (P1)**, all three switches ON (it read 1 until the user changed `SW1`; pad upstairs already has ID 1) | ✅ |
+| `j` | USB configured, High Speed; 1,913 reports, wait min 50 / median 80 / p99 105 µs, 0 queue-full, 0 glitches | ✅ |
+| bus idle | `no panel replies yet`, 0 CRC errors (no panels attached) | ✅ expected |
+| `U` underglow (`TP9` → `TP10`) | not run: the command is out of the firmware; **deferred to install** (the user) | ⏳ |
+| `r`, `u` | not run (`r` is first-board-only; `u` needs a scope or strip) | — |
+
+### Not yet run
+
+- The bus: nine new panels on master #3 (next session), then `I`, `H` and the
+  gameplay firmware over `panel_update.py`.
+- The debug Teensy: the user thinks master #1's Teensy became the second pad's
+  debug Teensy; **unconfirmed**. The number on it is to be read off the Teensy
+  and compared with `20432520` later.

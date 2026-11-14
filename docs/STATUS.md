@@ -17,7 +17,7 @@ Settled; every quantity in the project is sized to it.
 | | fabbed | assembled | brought up |
 |---|---|---|---|
 | Panel (carrier + brain) | 20 | **9**, plus 11 more soldered (2026-11-13) | 9 through every stage plus SWD; **the all 11 new boards (`092F`, `2D2D`, `5F2D`, `6F2D`, `442D`, `822F`, `192F`, `712D`, `1B2D`, `352D`, `132F`) through stages 0–2 and SWD, 2026-11-14**; stage 3 (bus) and the gameplay firmware still to do (`docs/BRINGUP_LOG.md`) |
-| Master | 5 | **2** (master #1, #2) | both. Master #2 runs the bench pad |
+| Master | 5 | **3** (master #1, #2, #3) | #1 and #2 on the bus. Master #2 runs the pad upstairs. **#3 (2026-11-14): board-local checks pass, not yet on a bus** (`docs/BRINGUP_LOG.md`) |
 | Harness | — | **both pads** (2026-10-12) | **installed in the bench pad, 2026-10-22**: the stock electronics are out and ours are in |
 
 Also in progress: the master enclosure (`hardware/Master-Case/`, 3D-print
