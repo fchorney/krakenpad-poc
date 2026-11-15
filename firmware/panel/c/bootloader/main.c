@@ -139,6 +139,10 @@ static uint8_t dip_read(void) {
                      (gpio_get(PIN_DIP_ID1) << 1) |  gpio_get(PIN_DIP_ID0));
 }
 
+#ifdef BOOT_TEST_ID
+const uint32_t g_boot_test_id __attribute__((used)) = BOOT_TEST_ID;   // bench tests: changes the tag
+#endif
+
 static uint32_t g_boot_tag;
 
 // From this slot's header: the CRC-32 of the slot A and slot B builds, the
@@ -146,6 +150,9 @@ static uint32_t g_boot_tag;
 // build has no slot and keeps the old FNV-1a of the build timestamp.
 static void compute_boot_tag(void) {
 #ifdef FW_SLOT
+#ifdef BOOT_TEST_ID
+    (void)*(volatile const uint32_t *)&g_boot_test_id;   // referenced so the linker keeps it
+#endif
     const fw_slot_hdr_t *h = fw_slot_hdr(flash_ptr(0), FW_SLOT);
     g_boot_tag = fw_slot_hdr_ok(h) ? h->tag : 0;
 #else

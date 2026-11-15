@@ -18,6 +18,7 @@ set(COMMON ${CMAKE_CURRENT_LIST_DIR}/../common)
 #   panel_boot_usb.uf2     stage 0 + slot A, for a board on USB (BOOTSEL)
 #   panel_boot_updater     app that installs all of it over the bus
 #   panel_boot_test_fallback  bench test: forces stage 0 onto slot B
+#   panel_boot_test_cut_<N>   bench test V5: pauses before flash op N so power can be cut
 
 # ── Stage 0 ─────────────────────────────────────────────────────────────────
 # No SDK runtime: boot2, a vector table and the selector, in under 4 KB.
@@ -45,6 +46,12 @@ add_custom_command(TARGET stage0 POST_BUILD
 set(SDK_COPY_TO_RAM_LD ${PICO_SDK_PATH}/src/rp2_common/pico_crt0/rp2040/memmap_copy_to_ram.ld)
 file(READ ${SDK_COPY_TO_RAM_LD} COPY_TO_RAM_LD)
 
+# Bench tests only: -DBOOT_TEST_ID=<n> compiles a marker word into both slot
+# builds, so their tag (CRC-32 of the two images) differs from every other build.
+# On-board builds are reproducible (no timestamp), so without this a rebuild has
+# the same tag. Unset, the images are byte-for-byte the production ones.
+set(BOOT_TEST_ID "" CACHE STRING "marker to force a new bootloader tag (bench tests only)")
+
 function(panel_bootloader_slot NAME SLOT ORIGIN)
     set(region "FLASH(rx) : ORIGIN = ${ORIGIN}, LENGTH = 0x5F00")   # FW_SLOT_IMAGE_MAX
     string(REPLACE "INCLUDE \"pico_flash_region.ld\"" "${region}" ld "${COPY_TO_RAM_LD}")
@@ -62,6 +69,9 @@ function(panel_bootloader_slot NAME SLOT ORIGIN)
     pico_set_binary_type(${NAME} copy_to_ram)
     pico_set_linker_script(${NAME} ${ld_file})
     target_compile_definitions(${NAME} PRIVATE FW_SLOT=${SLOT} PICO_FLASH_SIZE_BYTES=4194304)
+    if (BOOT_TEST_ID)
+        target_compile_definitions(${NAME} PRIVATE BOOT_TEST_ID=${BOOT_TEST_ID})
+    endif()
     # No console: GPIO0/1 are the bus.
     pico_enable_stdio_usb(${NAME} 0)
     pico_enable_stdio_uart(${NAME} 0)
@@ -107,3 +117,19 @@ endfunction()
 panel_boot_updater(panel_boot_updater)
 # Bench test only: wipes slot A's header so stage 0 must boot slot B.
 panel_boot_updater(panel_boot_test_fallback UPDATER_TEST_FALLBACK=1)
+# Bench test V5: the real updater, holding for 20 s before flash operation N.
+# Ops count 4 KB sector erases and 256 B page programs, in order. A normal
+# two-slot update of today's ~12.7 KB images is 57 ops per slot (6 erases, 50
+# pages, 1 header): 1-57 the first slot written, 58-114 the second. Points:
+#   2    first slot, one sector erased (old header still there, image damaged)
+#   7    first slot blank
+#   32   first slot, mid-image
+#   57   first slot, image complete, header not written
+#   58   first slot done, second not started
+#   59   second slot, one sector erased
+#   64   second slot blank
+#   90   second slot, mid-image
+#   114  second slot, image complete, header not written
+foreach(N 2 7 32 57 58 59 64 90 114)
+    panel_boot_updater(panel_boot_test_cut_${N} UPDATER_PAUSE_OP=${N})
+endforeach()

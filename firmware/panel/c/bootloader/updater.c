@@ -27,13 +27,49 @@ extern const uint8_t img_stage0[], img_stage0_end[];
 extern const uint8_t img_slot_a[], img_slot_a_end[];
 extern const uint8_t img_slot_b[], img_slot_b_end[];
 
+#ifdef UPDATER_PAUSE_OP
+// Bench test build for V5 (docs/FIELD_UPDATE.md → Validation): a bootloader
+// write takes well under a second, so cutting power by hand at a chosen point is
+// luck. This build counts flash operations (one per 4 KB sector erased, one per
+// page programmed) and, just before operation UPDATER_PAUSE_OP, holds for
+// PAUSE_MS with D202 flickering fast. Cut 12 V during the hold. Everything else
+// is the normal updater, so the write order under test is the real one. If power
+// is not cut the update carries on after the hold and completes.
+#define PAUSE_MS 20000u
+static uint32_t g_op;
+static void maybe_pause(const char *what, uint32_t off) {
+    if (++g_op != UPDATER_PAUSE_OP) return;
+    printf("boot updater: PAUSED before op %lu (%s at 0x%06lX); cut 12 V now\n",
+           (unsigned long)g_op, what, (unsigned long)off);
+    for (uint32_t t = 0; t < PAUSE_MS; t += 30) {
+        gpio_put(PIN_DEBUG_LED, (t / 30) & 1u);
+        sleep_ms(30);
+    }
+    gpio_put(PIN_DEBUG_LED, 1);
+}
+#else
+#define maybe_pause(what, off) ((void)0)
+#endif
+
 static void do_erase(uint32_t off, uint32_t len) {
+#ifdef UPDATER_PAUSE_OP
+    // One sector at a time, the order flash_range_erase() works in, so a pause
+    // can fall between sectors.
+    for (uint32_t at = off; at < off + len; at += FLASH_SECTOR_SIZE) {
+        maybe_pause("erase", at);
+        uint32_t ints = save_and_disable_interrupts();
+        flash_range_erase(at, FLASH_SECTOR_SIZE);
+        restore_interrupts(ints);
+    }
+#else
     uint32_t ints = save_and_disable_interrupts();
     flash_range_erase(off, len);
     restore_interrupts(ints);
+#endif
 }
 
 static void do_program(uint32_t off, const uint8_t *data, uint32_t len) {
+    maybe_pause("program", off);
     uint32_t ints = save_and_disable_interrupts();
     flash_range_program(off, data, len);
     restore_interrupts(ints);
