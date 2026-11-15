@@ -3002,3 +3002,112 @@ and solder alloy.
 - The debug Teensy: the user thinks master #1's Teensy became the second pad's
   debug Teensy; **unconfirmed**. The number on it is to be read off the Teensy
   and compared with `20432520` later.
+
+
+## Pad 2 on master #3: stage 3 (bus) and gameplay firmware
+
+**2026-11-14.** Nine panels from the second batch on master #3 (Teensy
+`19740330`), harness connected, underglow data line not connected. Boards
+by sticker (the user read each ID off the `mode 1` image, 2026-11-14), slot from
+the passing `selftest`:
+
+| sticker | `092F` | `2D2D` | `5F2D` | `6F2D` | `442D` | `822F` | `192F` | `712D` | `1B2D` |
+|---|---|---|---|---|---|---|---|---|---|
+| ID | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+| slot | UL | U | UR | L | C | R | DL | D | DR |
+
+Not in this pad: the two spares `352D` and `132F`. Run from the laptop with `pad_cmd.py` and `panel_update.py`
+at repo commit `f59405a`.
+
+| check | result | verdict |
+|---|---|---|
+| `info` | protocol 3, High Speed, master build `B5DD4FA8`, player ID 0, all nine panels answering, termination OK (panel 8) | ✅ |
+| `status` before the flash | 9/9 present, 100% polls (DR 98%), 0 panel CRC errors; every panel on the **bring-up image `93D2A7E3`**, config "sent, waiting" (that image doesn't take `'W'`); only DR terminating | ✅ |
+| `selftest` | every slot names its own panel, UL..DR = 0..8, no mismatch | ✅ |
+| `panel_update.py` | rebuilt from the current source (`f59405a`, scratchpad build, CRC-32 `BBDE15F2`, 48,044 B, 751 blocks); all nine held in the bootloader (`C5234B1B`), "app loaded over USB/SWD" as expected, streamed in 0.6 s, all CRC-verified, all installed | ✅ |
+| `status` after | all nine on the new build (tag `65950002`), **config "matches"**, 0 CRC errors, DR the only terminator | ✅ |
+| `stream 5` | no gaps, **12.7 Hz per panel** (the default 5 ms poll) | ✅ |
+
+**FSR readings (raw, tare):** UL 19-20, U 16, UR 12-13, L 18-19, C 14-15, R 17-20,
+DL 14, D 16-17, DR 28. Every channel reads at the empty-socket level (0-23 on
+rev 1, `CLAUDE.md`), so **no FSRs appear to be fitted on this pad** (the user to
+confirm). DR's 28 sits just above that range.
+
+**Socket touch test (2026-11-14, 22:12, `mode 2`, 120 s, `stream --csv`):** the
+user touched the N, W, S and E FSR leads on all nine panels. **All 36 channels
+reached 4095** (full scale) from a resting 12-28; 0 gaps, 12.7 Hz per panel.
+Not checked: which channel matched which physical edge (the log does not record
+the order of touches). DR rests highest (28 on all four, others 12-21), inside
+the empty-socket range but at its top: look again once sensors are fitted.
+
+**LED check and trunk current (2026-11-14, evening).** The user: all LEDs
+correct in `mode 2`. Then a DC clamp meter (100 mV/A) on **one conductor of the
+12 V trunk** (the user's reading; exact position not recorded), zeroed first,
+underglow data not connected. **Measured:** dark (normal mode, no frames)
+**94.7 mV = 0.947 A**, which matches the model (225 x 1.76-1.84 mA quiescent =
+~0.40 A, plus ~60 mA per brain = ~0.54 A: ~0.94 A). **Host full white**
+(`pad_cmd.py leds 255 255 255 120`, 7,200 frames at 60.0/s) **338.7 mV = 3.387 A**,
+the same as the first pad's ~3.4 A and ~12% under the 0.43 A x 9 = 3.87 A model.
+Single clamp reading, no 12 V voltage taken, clamp accuracy not established.
+Bus over the 120 s (counters zeroed first): 100% polls, 0 CRC errors on all nine,
+config still matching.
+
+**Joystick press mapping (2026-11-14, evening).** `tools/hid_monitor.py` for
+~190 s while the user touched the N, W, S and E leads on all nine panels (no
+FSRs fitted, a short reads 4095). **Every panel pressed its own button** (UL..DR
+in slot order), 95 state changes, **sequence 97 to 191 with every step exactly
+1**, no simultaneous presses. Press counts: UL 4, U 6, UR 7, L 4, C 4, R 6, DL 8,
+D 4, DR 4 (4 expected each). The extras on U, UR, R and DL are probably hand
+contact making and breaking (DL has presses of 23 ms and 72 ms); not repeated
+with a single clean touch. Bench-method note: the monitor redraws its rate line
+with `\r`, so filtering its output with `grep` loses event lines; parse it by
+regex.
+
+**Cable pulls and a 12 V cut (2026-11-14, 22:27, `stream --csv` + `hid_monitor.py`,
+counters zeroed first; the user did the three steps in this order).** Times are
+seconds into the telemetry log.
+1. **Master `J1` (RS-485) pulled with DL held:** all nine silent 26.0 to 43.8 s
+   (17.8 s). DL's press (from 22.2 s) stayed down through the pull and released at
+   46.6 s: **the press was unaffected**. All nine returned.
+2. **Panel C's RS-485 IN pulled, R held:** exactly C, U, UR, R and DR went silent
+   (75.9 to 85.5 s, 9.6 s), the five downstream of C in the chain order, and
+   nothing else. **R's press stayed down through the cut** (66.8 to 88.5 s).
+3. **12 V cut and restored:** all nine silent 105.4 to 109.8 s (4.4 s), the
+   panels reappearing with "not configured" set (a reboot) and the config
+   matching again. **Then all nine went silent a second time, 112.1 to 113.6 s
+   (1.5 s), again with a reboot flag: a second 12 V interruption.** The user:
+   "I accidentally cut the power twice", so this was **two cuts, not a supply
+   fault**. Both were survived: every panel came back and re-synced each time,
+   the second after only 1.5 s off.
+Every GONE had a matching present: nine panels x three events, and the five
+downstream of C once more. **No sequence jump on the joystick** across all three
+(the only presses were DL and R; no press was made during a pull). After: all nine
+present, config matches, **D 1 panel CRC error** (when is not known). UR read 98% polls, the rest 100%:
+**not a UR fault** (checked the same evening). UR's telemetry matches the others
+(2,985 records, mean step 79.0 ms, max 154 ms), and 14 `status` calls in a row
+showed exactly one panel at 98% each time, moving UL, R, DR, UR, DL, UL, holding
+for ~3 calls (one heartbeat window). `pollPct` in `master.ino` is ok x 100 /
+sent per window, and its own comment says a reply to the last poll of one window
+is counted in the next, so the panel polled last in a window reads one short. The user: the cut-off panels **breathed in standby, as designed**. Not tested here: a **new** press made during a pull.
+
+**Spares swapped in (2026-11-14, ~22:35, pad powered off for the swap).** `352D`
+replaced `712D` as **D (ID 7, `SW202` off)** and `132F` replaced `1B2D` as **DR
+(ID 8, `SW202` on)**; the user set the DIPs (the DIP values before the swap were
+not recorded). `712D` and `1B2D` are out of the pad, **not soaked in it**.
+Powered up: both present on the bring-up image `93D2A7E3` ("sent, waiting"),
+self-test 9/9, only DR terminating (`termination: OK (panel 8)`).
+`panel_update.py --panels 7,8` (survey `'Q'` read bootloader `C5234B1B` on both):
+both installed `BBDE15F2`, then all nine "matches", 0 CRC errors. **Socket touch
+(`mode 2`, `stream --csv`): all four sockets of D and of DR reached 4095**
+(resting 21 and 12), LEDs all lit and correct (the user). The first log ended by
+itself at 47 s with D's fourth socket and DR untouched in it; cause unknown
+(likely the background process, not established). The second, run under `nohup`,
+covered the touches. Press mapping by the joystick was not repeated for these two:
+the self-test (INT path, slot to ID) passed with them in.
+
+**Not yet run on this pad:** presses (INT path), the `H` sweep over the long
+run, LED modes, underglow (data line disconnected), a 12 V cut, bootloader checks
+V1 (half), V5 and V6.
+
+Master firmware note: `config was reset at boot` is set on master #3, since it
+has no saved config yet.

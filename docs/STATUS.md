@@ -1,6 +1,6 @@
 # Project status
 
-**Last updated 2026-11-14.** This is the one page for "where is the project right
+**Last updated 2026-11-14 (evening).** This is the one page for "where is the project right
 now". Update it alongside any change that moves it (rules in `CLAUDE.md`).
 Detail lives in the docs it links.
 
@@ -16,8 +16,8 @@ Settled; every quantity in the project is sized to it.
 
 | | fabbed | assembled | brought up |
 |---|---|---|---|
-| Panel (carrier + brain) | 20 | **9**, plus 11 more soldered (2026-11-13) | 9 through every stage plus SWD; **the all 11 new boards (`092F`, `2D2D`, `5F2D`, `6F2D`, `442D`, `822F`, `192F`, `712D`, `1B2D`, `352D`, `132F`) through stages 0–2 and SWD, 2026-11-14**; stage 3 (bus) and the gameplay firmware still to do (`docs/BRINGUP_LOG.md`) |
-| Master | 5 | **3** (master #1, #2, #3) | #1 and #2 on the bus. Master #2 runs the pad upstairs. **#3 (2026-11-14): board-local checks pass, not yet on a bus** (`docs/BRINGUP_LOG.md`) |
+| Panel (carrier + brain) | 20 | **9**, plus 11 more soldered (2026-11-13) | 9 through every stage plus SWD; **the all 11 new boards (`092F`, `2D2D`, `5F2D`, `6F2D`, `442D`, `822F`, `192F`, `712D`, `1B2D`, `352D`, `132F`) through stages 0–2 and SWD, 2026-11-14**; stage 3 (bus) and the gameplay firmware **done for all 11 on master #3, 2026-11-14 evening** (nine, then the two spares swapped in for D and DR; `docs/BRINGUP_LOG.md` → "Pad 2 on master #3") |
+| Master | 5 | **3** (master #1, #2, #3) | #1 and #2 on the bus. Master #2 runs the pad upstairs. **#3 (2026-11-14): board-local checks pass; then on a bus with nine panels, selftest 9/9, 0 CRC errors** (`docs/BRINGUP_LOG.md`) |
 | Harness | — | **both pads** (2026-10-12) | **installed in the bench pad, 2026-10-22**: the stock electronics are out and ours are in |
 
 Also in progress: the master enclosure (`hardware/Master-Case/`, 3D-print
@@ -182,7 +182,7 @@ DeadSync integration (the user, 2026-10-23): `docs/TIMESTAMPED_INPUT.md`.
   through four stalls of up to ~100 ms, each matching a Time Machine snapshot
   to the second (`docs/BRINGUP_LOG.md`). Not tested: the SDK's reader
   through a snapshot.
-- **11 panels soldered (2026-11-13), all 11 through stages 0–2 and SWD** (2026-11-14; `352D` had a bridged West FSR socket, fixed). **Still to do for the 11: gameplay firmware and stage 3 on the bus** (IDs 0–8 for pad 2, the two spares set to 0 and 1) (`docs/BUILD_CHECKLIST.md`). **Bootloader checks V2, V3, V4 passed on `092F`**; V1 half (`'Q'` tag over the bus, stage 3); V5 and V6 not run (`docs/FIELD_UPDATE.md`).
+- **11 panels soldered (2026-11-13), all 11 through stages 0–2 and SWD** (2026-11-14; `352D` had a bridged West FSR socket, fixed). **Stage 3 and the gameplay firmware done for all 11 (2026-11-14 evening)**, on master #3 as pad 2; the soak is still to do. **Bootloader checks V2, V3, V4 passed on `092F`; V1 passed for all 11** (`'Q'` read tag `C5234B1B` over the bus); V5 and V6 not run (`docs/FIELD_UPDATE.md`).
 - **Harness, from the install (2026-10-22):** almost every cable is a little
   long (INT quite long); RS-485 master → `UL` (60 cm) is too short; the INT
   labels under heat-shrink make the panel end too stiff to plug in easily; the
@@ -211,6 +211,8 @@ DeadSync integration (the user, 2026-10-23): `docs/TIMESTAMPED_INPUT.md`.
   grounds, the bus figures stand (`docs/BRINGUP_LOG.md`).
 
 ## Next steps (firmware/software)
+
+- **To add (the user, 2026-11-14): report the RP2040 unique ID over the bus** (`'H'` or a new command), so the master's `status` can show each panel's sticker ID. Today the sticker to bus-ID mapping is read off the `mode 1` LEDs by hand. Panel firmware, master firmware and both protocol docs change; no board change.
 
 > **The user's plan (2026-10-26):** firmware next is **poll interleaving**
 > (polls between the nine `'L'` packets instead of after the ~7 ms burst; the

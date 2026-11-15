@@ -352,7 +352,7 @@ checklist points the first new board here. Record results in
 
 | # | test | where | pass |
 |---|---|---|---|
-| V1 | ⏳ **Load half passed 2026-11-14 (`092F`); `'Q'` waits for the bus.** `picotool load panel_boot_usb.uf2` on a blank board, then the bring-up app | new board, USB | loads, including the UF2's sector above 2 MB; `'Q'` reports the tag the bootloader build printed |
+| V1 | ✅ **Passed 2026-11-14.** Load half on `092F`; **`'Q'` over the bus read tag `C5234B1B` from all 11 boards** (survey step of `panel_update.py`, master #3). `picotool load panel_boot_usb.uf2` on a blank board, then the bring-up app | new board, USB | loads, including the UF2's sector above 2 MB; `'Q'` reports the tag the bootloader build printed |
 | V2 | ✅ **Passed 2026-11-14 (`092F`).** **Stage 0's own fallback:** erase slot A's header sector (`0x10006000`–`0x10007000`) on a board with no slot B (any board loaded by V1), reset | new board, USB | enumerates as BOOTSEL: stage 0 found no valid slot and called the boot ROM. Then reload V1 |
 | V3 | ✅ **Passed 2026-11-14 (`092F`).** **The boot ROM safety net:** load a copy of the USB image with one byte of boot2 flipped, reset | new board, USB | enumerates as BOOTSEL (boot2 CRC fails). Then reload V1 |
 | V4 | ✅ **Passed 2026-11-14 (`092F`).** SWD restore: `program panel_boot_usb.bin 0x10000000` then the app (`docs/PANEL_BRINGUP.md`) | new board, probe | boots, `'Q'` answers |

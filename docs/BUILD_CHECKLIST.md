@@ -5,7 +5,7 @@ the right shape for board 1, the wrong shape for boards 3 through 20. This is th
 condensed version: what to do per board, and what not to do again.
 
 **As of 2026-11-14:** all 20 panels soldered; 9 brought up in 2026-10, the
-10th to 20th (all 11 of the second batch) on 2026-11-14: stages 0–2 and SWD done on all of them, **stage 3 and the gameplay firmware still to do**. Masters #1, #2 and #3 built (five boards fabbed).
+10th to 20th (all 11 of the second batch) on 2026-11-14: stages 0–2 and SWD done on all of them, stage 3 and the gameplay firmware done on all of them the same evening (nine on master #3, then the two spares). Masters #1, #2 and #3 built (five boards fabbed).
 
 ---
 
