@@ -3105,9 +3105,123 @@ itself at 47 s with D's fourth socket and DR untouched in it; cause unknown
 covered the touches. Press mapping by the joystick was not repeated for these two:
 the self-test (INT path, slot to ID) passed with them in.
 
-**Not yet run on this pad:** presses (INT path), the `H` sweep over the long
-run, LED modes, underglow (data line disconnected), a 12 V cut, bootloader checks
-V1 (half), V5 and V6.
+**Designations (the user, 2026-11-14):** `352D` (D) and `132F` (DR) are **in use**
+in pad 2; `712D` and `1B2D`, the two taken out, are now the **swaps** (spares).
+The sticker table at the top of this section is the as-first-installed mapping.
+
+**Overnight soak started 2026-11-14 22:47** on the laptop, master #3, pad idle and
+untouched, panels on `BBDE15F2`, master build `B5DD4FA8`. Same recipe as the
+2026-10-23/24 soak (its `soak_start.sh` lived on the Mini, which wasn't
+reachable, so the console logger was rewritten): console logger (`poll 0`, `z`,
+then `j` and `H` every 10 min), `pad_cmd.py stream --csv` and `hid_monitor.py`,
+under `nohup caffeinate`. Logs are in `~/krakenpad-logs/2026-11-14-soak-pad2/`
+(outside the repo). At the start: 1,000+ records/s (`poll 0`), all nine present,
+0 CRC. **Pass criteria as before:** 0 CRC, every poll answered, no gap over two
+poll cycles, LED frames held at 60 Hz, no reboot, no phantom input.
+
+**Soak result (2026-11-15; stopped 11:09, 12 h 22 min after the start).** The
+stream capture ended itself at its 12 h limit (43200 s, 22:48 to 10:48); the
+console logger and `hid_monitor.py` were stopped by hand at 11:09.
+- **Bus: pass.** 45.47 M polls, 45,471,979 answered of 45,471,980 (the one
+  outstanding is the poll in flight at the moment of reading), **0 CRC**. All
+  74 `H` sweeps 9/9 with **0 on every panel counter** (crc, uart, ovr, turn,
+  tmo). Termination OK on DR every time. 24.96 M LED frames sent.
+- **No reboot:** every panel's uptime in the last sweep is 44,286 s (all nine
+  up since before the soak), reset reason `power-on` throughout, master
+  `master_us` never jumped (checked over all 44.15 M stream rows).
+- **Rate:** 113.6 Hz per panel, ~4.905 M records per panel, within 20 of each
+  other (a panel can lag by the poll in flight at the cut).
+- **No phantom input:** telemetry `mask` nonzero in 0 of 44.15 M rows; joystick
+  `seq` stayed 249 and mask 0x0 from first to last `j`, `hid_monitor.py` printed
+  no event; `glitches 8` is unchanged from the start.
+- **Idle FSR (raw, measured):** UL 19-20, U 16, UR 12-13, L 19, C 14, R 17, DL 14,
+  D 21-22, DR 12. Tares moved by at most 1 count on all but `R` (tare 16-20 on
+  its first two sockets, a 4-count drift; harmless at 1000 calibrated units over
+  ~4000, not investigated). Panel 0 (`UL`) is not in the per-sensor extremes: my
+  check skipped it.
+- **Gaps, as the stream tool reports them:** 160 events over twice a panel's
+  mean step, ~4,989 of 44.15 M records (0.011%). The 74 sweeps explain the
+  nine-panel events; 10 events are three-panel, ~24.6 ms steps, roughly every
+  10 min, which fits the `j` command's cost. Worst: master step 109.2 ms,
+  host gap 139.7 ms at 01:24:16, right after two 9-panel events at 01:24:02
+  and 01:24:14. Reader backlog peak 419 packets (252 and 254 at 23:05 and 00:05);
+  the threaded reader kept ahead of hidapi's 30-report limit, so the tool does
+  not count those as lost.
+- **Newly seen: the master's vendor-stream drop counter rose 0 to 15** (12 by
+  02:38, 13 by 07:19, 15 by 08:19). It was 0 at the start, so these are real
+  master-side drops during the run. Cause unknown; the 2026-10-23/24 soak's
+  figure for this counter is not in this log, so it is not known whether this is
+  new on master #3. Watch it on the next long run.
+- The soak was idle by design, so it says nothing about presses or LED modes
+  (tested separately, above); thermal and underglow were not covered.
+
+**V5, power cut during a bootloader update, run 1 (2026-11-15, `1B2D` as panel
+ID 0, alone on the bus, USB unplugged, master #3).** Build: `panel_boot_test_cut_32`
+(pause before flash op 32 of 114: first slot written, mid-image), bootloader tag
+`C5234B1B` to `48D67650`, gameplay app rebuilt from `1e7c043` (CRC `1FECA28B`,
+48,044 B; whether it equals the earlier `BBDE15F2` was not checked). Baseline
+survey: app `BBDE15F2`, bootloader `C5234B1B`. The user cut 12 V while D202
+flickered, then restored it. Tool: step 2 `no answer in 30 s FAILED`, which was
+the tool's 30 s wait being shorter than the 20 s hold plus blink and reboot (now
+`--wait`); it then reinstalled the app. Survey in step 3 showed app `9396D7FD`
+(the updater, 62,836 B) and **bootloader `48D67650`**, and the final survey
+`48D67650` with app `1FECA28B`. **Result: recovered by itself, no USB or SWD, and
+re-running the update finished it.** **D202 flickered fast again when power
+returned** (the user), so stage 0 booted a bootloader, which ran the updater
+again and held at the pause. Not observed: which slot booted right after the
+cut; the tag shows only that the booted slot ends up with the new header. Method
+notes: my first note claimed a rebuild changes the tag through `__DATE__
+__TIME__`; wrong, on-board builds are reproducible, so the next runs use
+`-DBOOT_TEST_ID`. Cut points still to run: 57, 59, 114 at least (list in
+`docs/FIELD_UPDATE.md`).
+
+**V5 run 2 (2026-11-15, same board and setup): `panel_boot_test_cut_57`**
+(first slot's image complete, header not yet written), tag `48D67650` to
+`A17B513A` (`-DBOOT_TEST_ID=2`). The user cut 12 V during the flicker; on power
+up **D202 flickered again**. With `--wait 90` the tool reported step 2
+`bootloader A17B513A OK`, then reinstalled the app; final survey bootloader
+`A17B513A`, app `1FECA28B`. **Result: recovered by itself and the re-run
+finished.** Same limits as run 1 (which slot booted straight after the cut is
+not observed).
+
+**V5 runs 3 and 4 (2026-11-15, same board and setup), both second-slot cuts.**
+Run 3: `panel_boot_test_cut_59` (second slot, one sector erased, its old header
+still present), tag `A17B513A` to `B7E88574` (`-DBOOT_TEST_ID=3`). Run 4:
+`panel_boot_test_cut_114` (second slot's image complete, header not written),
+`B7E88574` to `D613A89E` (`-DBOOT_TEST_ID=4`). The user cut 12 V during the
+flicker each time. **On power up D202 blinked slowly, not flickering**, and the
+tool reported step 2 `OK` on the new tag both times, then reinstalled the app;
+final surveys `B7E88574` and `D613A89E`, app `1FECA28B`. Why slow and not
+flickering: the first slot written was already new and valid, so the re-run
+only rewrote one slot (57 ops) and never reached op 59 or 114, so it never
+paused and went straight to its result blink (slow = done, fast = failed). In
+runs 1 and 2 the cut was in the first slot, so the re-run did both slots and hit
+the pause again. **Result: both recovered by themselves.** Not observed: which
+slot stage 0 booted right after each cut.
+
+**V5 verdict (2026-11-15): passed at four cut points** (ops 32, 57, 59, 114: the
+first slot mid-image and image-complete, the second slot with a sector erased and
+image-complete), one board (`1B2D`), no USB or SWD recovery needed in any. Not
+run: 2, 7, 58, 64, 90 (built); cuts inside a single erase or page program (host
+test only); V6.
+
+**Plain bootloader update over the bus (2026-11-15, `1B2D` as ID 0, no power
+cut).** The normal `panel_boot_updater` with the run-1 images (no test marker, no
+pause; images byte-identical to a build with `BOOT_TEST_ID` unset), bootloader
+`D613A89E` to **`48D67650`**: step 2 `OK` within the default 30 s, app `1FECA28B`
+reinstalled, final survey `48D67650`. **Passed.** This is the first plain bus
+bootloader update on a pad-2 board; the other ten are still on `C5234B1B`.
+
+**Pad 2 bring-up, state after this:** done except **underglow** (data line
+disconnected). `1B2D` is now on `48D67650` with the gameplay app `1FECA28B`.
+
+**Not yet run on this pad (corrected 2026-11-15):** underglow (data line
+disconnected) and bootloader checks V5 and V6. The earlier version of this line
+also listed presses, the `H` sweep over a long run, LED modes, a 12 V cut and
+"V1 (half)"; those are done (entries above; V1 passed for all 11, per STATUS).
+The user (2026-11-15): the INT path and joystick mapping were done on all nine
+panels and on the two spares, and the LED modes as well; the spares' runs are
+not written up in this log.
 
 Master firmware note: `config was reset at boot` is set on master #3, since it
 has no saved config yet.

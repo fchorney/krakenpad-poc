@@ -1,6 +1,6 @@
 # Project status
 
-**Last updated 2026-11-14 (evening).** This is the one page for "where is the project right
+**Last updated 2026-11-15.** This is the one page for "where is the project right
 now". Update it alongside any change that moves it (rules in `CLAUDE.md`).
 Detail lives in the docs it links.
 
@@ -106,11 +106,12 @@ DeadSync integration (the user, 2026-10-23): `docs/TIMESTAMPED_INPUT.md`.
   (`docs/PANEL_CONFIG.md` → "As built").
 - **Connect USB before 12 V** on any panel. A powered brain back-drives its VBUS,
   so a host won't attach (rev-2 candidate #3).
-- **Bootloader-over-bus, six checks not yet run on a board** (V1–V6 in
-  `docs/FIELD_UPDATE.md` → "Validation"): the USB image, both BOOTSEL
-  fallbacks, SWD restore, power cuts mid-update and mid-conversion. V1–V4 go
-  with the first new board's bring-up (`docs/BUILD_CHECKLIST.md` step 2). V7,
-  a cold 12 V boot, passed 2026-10-20.
+- **Bootloader-over-bus checks** (V1–V7 in `docs/FIELD_UPDATE.md` → "Validation"):
+  V1-V4 passed 2026-11-14 on `092F`, **V5 (power cut during a bootloader update)
+  passed 2026-11-15** at four cut points on `1B2D`, V7 (cold 12 V boot) passed
+  2026-10-20. V6 (cut during conversion from the old single-bootloader layout)
+  is not run and has no use on current boards, which never had that layout. A plain bus bootloader update passed 2026-11-15 on `1B2D`
+  (`D613A89E` to `48D67650`); the other ten boards are still on `C5234B1B`.
 - **Master turnaround glitch:** probably absent. No stray byte reached the
   master's receive buffer after 161 of its own transmissions (2026-10-21,
   passthrough logging), and the core keeps bytes with framing errors. No
@@ -182,7 +183,7 @@ DeadSync integration (the user, 2026-10-23): `docs/TIMESTAMPED_INPUT.md`.
   through four stalls of up to ~100 ms, each matching a Time Machine snapshot
   to the second (`docs/BRINGUP_LOG.md`). Not tested: the SDK's reader
   through a snapshot.
-- **11 panels soldered (2026-11-13), all 11 through stages 0–2 and SWD** (2026-11-14; `352D` had a bridged West FSR socket, fixed). **Stage 3 and the gameplay firmware done for all 11 (2026-11-14 evening)**, on master #3 as pad 2; the soak is still to do. **Bootloader checks V2, V3, V4 passed on `092F`; V1 passed for all 11** (`'Q'` read tag `C5234B1B` over the bus); V5 and V6 not run (`docs/FIELD_UPDATE.md`).
+- **11 panels soldered (2026-11-13), all 11 through stages 0–2 and SWD** (2026-11-14; `352D` had a bridged West FSR socket, fixed). **Stage 3 and the gameplay firmware done for all 11 (2026-11-14 evening)**, on master #3 as pad 2; **the overnight soak at `poll 0` passed 2026-11-14/15** (12 h 22 min, 45.5 M polls, 0 CRC, 0 panel errors, no reboot, no phantom input; the master's vendor-stream drop counter rose 0 to 15, cause unknown: `docs/BRINGUP_LOG.md`). In use as D and DR: `352D` and `132F`; the swaps are `712D` and `1B2D`. **Bootloader checks V2, V3, V4 passed on `092F`; V1 passed for all 11** (`'Q'` read tag `C5234B1B` over the bus); V5 and V6 not run (`docs/FIELD_UPDATE.md`).
 - **Harness, from the install (2026-10-22):** almost every cable is a little
   long (INT quite long); RS-485 master → `UL` (60 cm) is too short; the INT
   labels under heat-shrink make the panel end too stiff to plug in easily; the

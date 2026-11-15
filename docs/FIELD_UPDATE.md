@@ -356,7 +356,7 @@ checklist points the first new board here. Record results in
 | V2 | ✅ **Passed 2026-11-14 (`092F`).** **Stage 0's own fallback:** erase slot A's header sector (`0x10006000`–`0x10007000`) on a board with no slot B (any board loaded by V1), reset | new board, USB | enumerates as BOOTSEL: stage 0 found no valid slot and called the boot ROM. Then reload V1 |
 | V3 | ✅ **Passed 2026-11-14 (`092F`).** **The boot ROM safety net:** load a copy of the USB image with one byte of boot2 flipped, reset | new board, USB | enumerates as BOOTSEL (boot2 CRC fails). Then reload V1 |
 | V4 | ✅ **Passed 2026-11-14 (`092F`).** SWD restore: `program panel_boot_usb.bin 0x10000000` then the app (`docs/PANEL_BRINGUP.md`) | new board, probe | boots, `'Q'` answers |
-| V5 | **Power cut during a bootloader update** (A/B slots) | one board on the bus, USB unplugged | after 12 V returns: boots, or BOOTSEL; never a dead board. Re-running the update finishes it |
+| V5 | ✅ **Passed 2026-11-15** at ops 32, 57, 59, 114 on `1B2D` (`docs/BRINGUP_LOG.md`). **Power cut during a bootloader update** (A/B slots) | one board on the bus, USB unplugged | after 12 V returns: boots, or BOOTSEL; never a dead board. Re-running the update finishes it |
 | V6 | Power cut during **conversion** from the old layout | one board, old bootloader loaded first | as V5 |
 | V7 | ✅ **Passed 2026-10-20.** Cold 12 V power-up of the pad through stage 0 | the whole pad, any time | `H` 9/9 after power-up |
 
@@ -367,9 +367,24 @@ Notes:
   Check the erase syntax against `picotool help erase` for the version
   installed: its range form is `erase -r <from> <to>`.
 - V5 and V6: a whole bootloader write takes well under a second, so cutting
-  power at the right moment by hand is luck. A test build of the updater that
-  pauses before each step would make it repeatable. That build doesn't exist
-  yet.
+  power at the right moment by hand is luck. **Built 2026-11-15, not yet run:**
+  `panel_boot_test_cut_<N>` (`firmware/panel/c/bootloader/CMakeLists.txt`,
+  `UPDATER_PAUSE_OP`) is the normal updater, with each 4 KB erase split per
+  sector, that holds 20 s with D202 flickering fast just before flash operation
+  N. Cut 12 V during the hold. Ops for today's ~12.7 KB images: 57 per slot
+  (6 sector erases, 50 pages, 1 header), so 1-57 is the first slot written and
+  58-114 the second. Points built: 2, 7, 32, 57, 58, 59, 64, 90, 114 (table in
+  the CMake file). Limits: it cuts *between* operations, not inside one erase or
+  page program (the host test covers torn writes); and **a run uses up the
+  board's old tag**: once it holds the new bootloader the updater says "up to
+  date" and never reaches the pause. On-board builds are reproducible (the
+  `__DATE__ __TIME__` stamp is only in the host-test build; corrected
+  2026-11-15), so a rebuild keeps its tag. Give each run a new one with
+  `cmake -DBOOT_TEST_ID=<n>` (a marker word in both slot builds; unset, the
+  images are byte-identical to production). Run with
+  `tools/panel_boot_update.py --wait 90 --updater .../panel_boot_test_cut_N.bin
+  --slot-a ... --slot-b ... --app APP.bin --panels P`. `--wait` matters: the
+  default 30 s is shorter than the 20 s hold plus the result blink and reboot.
 - V6 needs the old single bootloader, which is no longer built: build
   `firmware/panel/c/bootloader` at commit `5fe3ddc` and load its
   `panel_bootloader.uf2` over USB first.
