@@ -2329,7 +2329,17 @@ void loop() {
   static uint8_t  repush_idx = 0;
   static uint32_t next_bg_status_ms = 0;
   static uint8_t  bg_status_idx = 0;
+  // The LED frame goes out one panel at a time, spread evenly over the frame
+  // period with the polls filling the gaps (2026-11-15), instead of nine packets
+  // back to back in one blocking burst.
+  static bool     burst_active = false;     // a frame is part-way out
+  static uint8_t  burst_idx = 0;            // next panel to get its 'L'
+  static uint32_t burst_next_us = 0;        // when the next 'L' of this frame is due
+  static bool     burst_host_leds = false;
+  static uint32_t burst_ms = 0;             // the pattern's clock for this whole frame
+  static uint8_t  burst_host_frame[HOST_FRAME_LEN];   // snapshot: one frame, never torn
 
+  if (passthrough || vnd_passthrough) burst_active = false;
   if (passthrough) {
     passthroughService();
     vndService();          // commands that need the bus answer "busy" meanwhile
@@ -2385,20 +2395,34 @@ void loop() {
   // pressed, dim rainbow chase if not. `w` overrides all of them with white.
   uint32_t now_ms = millis();
   updatePresence(now_ms);
-  if (bus_traffic && now_ms >= next_frame_ms && replyWindowOver()) {
+  if (!bus_traffic) burst_active = false;
+  if (bus_traffic && !burst_active && now_ms >= next_frame_ms && replyWindowOver()) {
     next_frame_ms = now_ms + FRAME_INTERVAL_MS;
-    bool host_leds = host_frame_seen && (int32_t)(now_ms - host_frame_ms) < (int32_t)HOST_FRAME_HOLD_MS;
+    burst_host_leds = host_frame_seen && (int32_t)(now_ms - host_frame_ms) < (int32_t)HOST_FRAME_HOLD_MS;
+    if (burst_host_leds) memcpy(burst_host_frame, host_frame, HOST_FRAME_LEN);
+    burst_ms = now_ms;
+    burst_active = true;
+    burst_idx = 0;
+    burst_next_us = micros();
     rxResync();
-    for (int i = 0; i < NUM_PANELS; i++) {
-      uint8_t frame[NUM_LEDS * 3];
-      if (white_soak)            buildSolidFrame(frame, Color{255, 255, 255});
-      else if (host_leds)        memcpy(frame, host_frame + PANEL_IDS[i] * sizeof(frame), sizeof(frame));
-      else if (panel_pressed[i]) buildSolidFrame(frame, PANEL_PRESS_COLOR[i]);
-      else                  buildIdleFrame(frame, now_ms);
-      sendPacket('L', PANEL_IDS[i], frame, sizeof(frame));
-      stat_frames_sent++;
-    }
-    now_ms = millis();   // the burst blocks ~7ms; never schedule from before it
+  }
+  // One panel's 'L' per pass, each FRAME_INTERVAL_MS / NUM_PANELS after the last
+  // and only once any reply window has closed; the poll section below fills the
+  // time between. The loop never blocks for longer than one packet (~0.5 ms), so
+  // USB and parsing keep running through the frame, and telemetry is spaced
+  // evenly instead of bunching around a ~7 ms burst.
+  if (burst_active && (int32_t)(micros() - burst_next_us) >= 0 && replyWindowOver()) {
+    int i = burst_idx;
+    uint8_t frame[NUM_LEDS * 3];
+    if (white_soak)               buildSolidFrame(frame, Color{255, 255, 255});
+    else if (burst_host_leds)     memcpy(frame, burst_host_frame + PANEL_IDS[i] * sizeof(frame), sizeof(frame));
+    else if (panel_pressed[i])    buildSolidFrame(frame, PANEL_PRESS_COLOR[i]);
+    else                          buildIdleFrame(frame, burst_ms);
+    sendPacket('L', PANEL_IDS[i], frame, sizeof(frame));
+    stat_frames_sent++;
+    if (++burst_idx >= NUM_PANELS) burst_active = false;
+    burst_next_us += FRAME_INTERVAL_MS * 1000u / NUM_PANELS;
+    now_ms = millis();   // never schedule from before the packet
   }
 
   // FSR poll on its own clock — telemetry rate is independent of the LED rate.

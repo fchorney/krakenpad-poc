@@ -3232,6 +3232,44 @@ IDs only, and the USB pad-status struct is unchanged. One thing seen before the
 update: DL's uptime was 237 s when everything else had 55,546 s (DL had been
 power-cycled when the panels were plugged back in).
 
+**The soak's "records dropped 0 to 15" (2026-11-15, analysis only, no new
+hardware run).** What increments it (`firmware/master/master.ino`,
+`vndStreamRecord`): the master gathers telemetry records behind one waiting USB
+packet, up to two; a third record arriving while that packet is still queued is
+dropped and counted. A packet stays queued only when the host isn't taking USB
+IN packets, so **the counter is a host-stall overflow indicator, not a bus
+fault**: the bus side had 0 CRC and every poll answered. Over the soak it rose
+0 to 12 (by 02:38), 13 (07:19), 15 (08:19), about 15 of 49 M records. The
+stream CSV for the 10 minutes before each `j` that showed a rise has host stalls
+of 30-94 ms (8, 3 and 7 of 30 ms or more in the three windows; several are the 30 ms steps every 10 min from the logger's own `j`/`H`); the 12-drop
+window's largest was 50.6 ms and the 2-drop window's 93.5 ms, so **the drops
+cannot be pinned to individual stalls from this data** (the counter was only read
+every 10 min). Consistent with the host-side stalls found in the first soak
+(macOS background work). Not run: a repeat with the counter read every second,
+or with the stall source known. The interleave work below shortens how long the
+master itself blocks, which does not change this (it is the host that stalls).
+
+**Poll interleaving (2026-11-15, master #3, nine panels, idle, `poll 0`, USB
+stream capture of 120 s each; the user was away).** Baseline is the old master's
+first 120 s in the overnight soak. Per-panel step between telemetry records, by
+the master's timestamps:
+
+| | mean | median | p99 | max | steps over 12 ms |
+|---|---|---|---|---|---|
+| before (soak, 12 h) | 8.80 | 12.0 | 12.63 | 13.23 | 10,926 of 122,654 |
+| v1: one `'L'` then one poll slot | 8.79 | 8.79 | 12.63 | 13.32 | 3,938 of 122,796 |
+| v2: `'L'` spaced over the 16 ms period (kept) | 8.78 | 8.80 | 10.28 | 11.72 | 0 of 122,945 |
+
+v2 run: 126,482 of 126,483 polls answered, 0 CRC, `H` sweep 9/9 with every panel
+counter 0 (including parser timeouts), frames/polls ratio 0.545 (soak 0.549), so
+the LED rate is unchanged, 113.9 Hz per panel. Then 25 s of host LED frames
+(`pad_cmd.py leds 255 255 255 25`, 1,500 frames at 60.0/s): 0 CRC, 9/9, all
+counters 0. **Not tested on this change:** a press (the INT path doesn't go
+through this code, but it was not run), how the LEDs *look* (no one watched),
+play, any long run, and the master's USB behaviour under host stalls. Before
+trusting it in play it wants an overnight run with the same pass criteria as
+the soak, and the counter read every second this time.
+
 **Not yet run on this pad (corrected 2026-11-15):** underglow (data line
 disconnected) and bootloader checks V5 and V6. The earlier version of this line
 also listed presses, the `H` sweep over a long run, LED modes, a 12 V cut and

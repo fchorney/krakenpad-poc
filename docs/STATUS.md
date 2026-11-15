@@ -215,6 +215,11 @@ DeadSync integration (the user, 2026-10-23): `docs/TIMESTAMPED_INPUT.md`.
 
 - ~~**RP2040 unique ID over the bus**~~ **done 2026-11-15** (the user's 2026-11-14 request): the `'h'` reply carries it, the master's heartbeat shows `sticker XXXX` per panel, and all nine matched their stickers (`docs/RS485_PROTOCOL.md`, `docs/BRINGUP_LOG.md`). The bootloader's `'Q'` and the USB pad-status struct don't carry it yet. All nine panels run app `A55FB907` and the master was re-flashed with it.
 
+> **Poll interleaving built and measured 2026-11-15** (`docs/RS485_PROTOCOL.md`,
+> `docs/BRINGUP_LOG.md`): telemetry steps now 8.8 ms median, 11.7 max (were 12.0
+> and 13.2), no change in rate. **Not yet run:** a press, a look at the LEDs, play,
+> or a long run with it. The plan below is the 2026-10-26 one.
+>
 > **The user's plan (2026-10-26):** firmware next is **poll interleaving**
 > (polls between the nine `'L'` packets instead of after the ~7 ms burst; the
 > gain is even telemetry spacing and a loop that never blocks for long, not

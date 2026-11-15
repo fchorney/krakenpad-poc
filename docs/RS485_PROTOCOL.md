@@ -375,6 +375,21 @@ polls that collided. At 9 panels that is **~14 Hz telemetry per panel**, a
 (presses travel on INT). Interleaving polls into the LED burst is the obvious
 next step, and it is deferred until all nine panels are on the bus.
 
+**Done 2026-11-15 (master `loop()`):** the nine `'L'` packets are no longer one
+blocking burst. A frame is sent one panel at a time, each `FRAME_INTERVAL_MS /
+9` (1.78 ms) after the last, and the polls fill the time between, so telemetry
+is spaced evenly and the loop never blocks for longer than one packet. It
+did **not** add bus capacity: at `poll 0` the bus is already about full (LED
+frames ~48%, polls the rest) and the rate stayed at 113.9 Hz per panel. What
+changed is the spacing, measured over 120 s idle at `poll 0` (per-panel step by
+the master's timestamps): median **12.0 to 8.8 ms**, p99 12.6 to 10.3 ms, max
+13.2 to 11.7 ms, steps over 12 ms **10,926 to 0**. A first version that sent
+one `'L'` and then one poll slot left the max at 13.3 ms (the `'L'` packets
+still clustered in the first ~12 ms of the period), which is why they are paced
+across the whole period. Each `'L'` still waits for any reply window to close.
+The host's LED frame is copied at the start of a frame, so one frame is never
+a mix of two. See `docs/BRINGUP_LOG.md`.
+
 **Expected from 2026-10-20, not measured:** the config re-push (9 `'W'`/s) and
 the background `'H'` (2/s) take about 11 of those ~125 slots a second, which
 would leave ~114 polls, **~12.7 Hz per panel**.
