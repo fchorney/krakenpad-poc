@@ -190,9 +190,12 @@ and pushes `'W'` instead. The description below is what `'C'` was.
 
 ### `'h'` — status (panel → master, reply only)
 
-- addr = panel ID, len 24 from the gameplay firmware (since 2026-10-20), 22
-  from the bring-up firmware, which has no parser timeout. The master accepts
-  both. All multi-byte fields little-endian.
+- addr = panel ID, len **32** from the gameplay firmware since 2026-11-15 (24
+  from 2026-10-20 to then, 22 from the bring-up firmware, which has no parser
+  timeout). The master accepts all three; with a 22 or 24-byte reply it simply
+  has no unique ID for that panel. Update the master first: a master built
+  before 2026-11-15 drops a 32-byte `'h'` as the wrong length. All multi-byte
+  fields little-endian.
 
 | Offset | Size | Field |
 |---|---|---|
@@ -206,11 +209,12 @@ and pushes `'W'` instead. The description below is what `'C'` was.
 | 16 | 2 | turnaround glitches (saturates) |
 | 18 | 4 | frames received OK |
 | 22 | 2 | parser timeouts: packets abandoned after a mid-packet idle gap over 500 µs (saturates; gameplay firmware only) |
+| 24 | 8 | RP2040 unique ID (the flash chip's 64-bit ID, as `pico_get_unique_board_id` returns it), in the order that call gives, so printed as hex it reads `DE6558A6976B092F`. **The sticker on a board is the last two bytes** (`092F`). Read once at boot, before core 1 starts, because reading it switches flash off XIP (gameplay firmware, 2026-11-15) |
 
-Counters are since the responder was last switched on, or since the last `'Z'`. At 29 bytes on the
-wire this is the longest reply, 290 µs; the master's reply window is now sized
+Counters are since the responder was last switched on, or since the last `'Z'`. At 37 bytes on the
+wire (29 before 2026-11-15) this is the longest reply, 370 µs; the master's reply window is now sized
 per request (`(5 + reply payload) × 10 µs + 260 µs`), which keeps `'f'` at its
-original 400 µs and gives `'h'` 550 µs.
+original 400 µs and gives `'h'` 630 µs (550 µs before the unique ID).
 
 ### `'Z'` — zero counters (master → panels)
 

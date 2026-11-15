@@ -33,6 +33,7 @@
 #include "pico/stdlib.h"
 #include "pico/multicore.h"
 #include "pico/bootrom.h"
+#include "pico/unique_id.h"
 #include "hardware/adc.h"
 #include "hardware/dma.h"
 #include "hardware/pio.h"
@@ -341,6 +342,7 @@ static void fsr_loop(void) {
 #define RST_WD_FORCE   (1u << 4)
 static uint8_t  g_reset_flags = 0;
 static uint32_t g_build_tag   = 0;
+static uint8_t  g_uid[8];            // the flash chip's 64-bit unique ID, read once at boot
 
 static void capture_reset_cause(void) {
     uint32_t cr = vreg_and_chip_reset_hw->chip_reset;
@@ -635,7 +637,7 @@ static void rs485_handle(uint8_t cmd, uint8_t addr, const uint8_t *pay, uint8_t 
         break;
     }
     case 'H': {
-        uint8_t r[24];
+        uint8_t r[32];
         put_u32(&r[0], g_build_tag);
         put_u32(&r[4], to_ms_since_boot(get_absolute_time()) / 1000u);
         r[8] = g_reset_flags;
@@ -651,6 +653,7 @@ static void rs485_handle(uint8_t cmd, uint8_t addr, const uint8_t *pay, uint8_t 
         put_u16_sat(&r[16], rs_turnaround);
         put_u32(&r[18], rs_frames);
         put_u16_sat(&r[22], rs_timeouts);
+        memcpy(&r[24], g_uid, sizeof(g_uid));
         rs485_send('h', me, r, sizeof(r));
         break;
     }
@@ -955,6 +958,15 @@ static void core1_main(void) {
 int main(void) {
     capture_reset_cause();
     compute_build_tag();
+
+    // The unique ID is read from the flash chip with XIP switched off, so it
+    // must happen before core 1 (or anything else) runs from flash. The sticker
+    // on a board is the last two bytes.
+    {
+        pico_unique_board_id_t uid;
+        pico_get_unique_board_id(&uid);
+        memcpy(g_uid, uid.id, sizeof(g_uid));
+    }
 
     // SENSE_12V: pulls OFF, first. The reset-default pull-down can make 12V
     // read as absent (docs/PANEL_BRINGUP.md).

@@ -3215,6 +3215,23 @@ bootloader update on a pad-2 board; the other ten are still on `C5234B1B`.
 **Pad 2 bring-up, state after this:** done except **underglow** (data line
 disconnected). `1B2D` is now on `48D67650` with the gameplay app `1FECA28B`.
 
+**Unique ID over the bus (2026-11-15, afternoon; the user was away, so the
+panels were all plugged into master #3 and nothing was pressed).** The `'h'`
+status reply now carries the RP2040 unique ID (32 bytes; `docs/RS485_PROTOCOL.md`).
+Master built and uploaded first (`usb:1100000`): with the nine old 24-byte panels
+the `H` sweep was still 9/9 and no stickers showed, as designed. Then all nine
+panels updated over the bus to app `A55FB907` (48,092 B, from the working tree;
+build tag `8A6A589B`), `panel_update.py`, bootloader `C5234B1B` on all nine.
+**Result: every panel reported its ID, and the last two bytes match the stickers
+in the table above for all nine:** UL `092F`, U `2D2D`, UR `5F2D`, L `6F2D`, C
+`442D`, R `822F`, DL `192F`, D `352D`, DR `132F` (the in-use D and DR, not the
+swaps). `H` sweep 9/9, 0 CRC, termination OK on DR; the heartbeat lines now show
+`sticker XXXX` after the ID. Not done: the bootloader's `'Q'` reply carries no
+ID (it would need a bootloader update), so `panel_update.py`'s survey still shows
+IDs only, and the USB pad-status struct is unchanged. One thing seen before the
+update: DL's uptime was 237 s when everything else had 55,546 s (DL had been
+power-cycled when the panels were plugged back in).
+
 **Not yet run on this pad (corrected 2026-11-15):** underglow (data line
 disconnected) and bootloader checks V5 and V6. The earlier version of this line
 also listed presses, the `H` sweep over a long run, LED modes, a 12 V cut and

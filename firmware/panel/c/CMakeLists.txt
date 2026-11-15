@@ -27,6 +27,7 @@ pico_generate_pio_header(panel_firmware ${CMAKE_CURRENT_LIST_DIR}/ws2812.pio)
 target_link_libraries(panel_firmware
     pico_stdlib
     pico_multicore
+    pico_unique_id
     hardware_adc
     hardware_dma
     hardware_pio

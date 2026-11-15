@@ -213,7 +213,7 @@ DeadSync integration (the user, 2026-10-23): `docs/TIMESTAMPED_INPUT.md`.
 
 ## Next steps (firmware/software)
 
-- **To add (the user, 2026-11-14): report the RP2040 unique ID over the bus** (`'H'` or a new command), so the master's `status` can show each panel's sticker ID. Today the sticker to bus-ID mapping is read off the `mode 1` LEDs by hand. Panel firmware, master firmware and both protocol docs change; no board change.
+- ~~**RP2040 unique ID over the bus**~~ **done 2026-11-15** (the user's 2026-11-14 request): the `'h'` reply carries it, the master's heartbeat shows `sticker XXXX` per panel, and all nine matched their stickers (`docs/RS485_PROTOCOL.md`, `docs/BRINGUP_LOG.md`). The bootloader's `'Q'` and the USB pad-status struct don't carry it yet. All nine panels run app `A55FB907` and the master was re-flashed with it.
 
 > **The user's plan (2026-10-26):** firmware next is **poll interleaving**
 > (polls between the nine `'L'` packets instead of after the ~7 ms burst; the

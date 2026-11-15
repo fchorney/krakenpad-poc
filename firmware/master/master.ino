@@ -413,7 +413,8 @@ constexpr uint32_t REPLY_MARGIN_US = 260;
 constexpr uint8_t  REPLY_F_LEN = KP_F_LEN;    // 'f' payload: raw x4, tare x4, mask
 constexpr uint8_t  REPLY_W_LEN = KP_WACK_LEN;   // 'w' payload
 constexpr uint8_t  REPLY_M_LEN = 2;    // 'm' echoes an addressed 'M'
-constexpr uint8_t  REPLY_H_LEN = 24;   // 'h' payload (gameplay firmware)
+constexpr uint8_t  REPLY_H_LEN = 32;   // 'h' payload (gameplay firmware, since 2026-11-15: + unique ID)
+constexpr uint8_t  REPLY_H_LEN_24 = 24; // gameplay firmware before the unique ID
 constexpr uint8_t  REPLY_H_LEN_OLD = 22; // bring-up firmware: no parser timeouts
 uint32_t bus_quiet_from_us = 0;
 
@@ -478,7 +479,7 @@ uint8_t  poll_pct[NUM_PANELS] = {};
 // background request to one answering panel every STATUS_BG_MS, for USB pad
 // status and the termination check in device info.
 constexpr uint32_t STATUS_BG_MS = 500;
-struct PanelStatus { bool got; uint32_t build_tag; uint16_t crc_errs; bool term; };
+struct PanelStatus { bool got; uint32_t build_tag; uint16_t crc_errs; bool term; bool has_uid; uint8_t uid[8]; };
 PanelStatus panel_status[NUM_PANELS] = {};
 
 extern volatile int ident_ack_id;   // defined with the bench checks below
@@ -558,8 +559,10 @@ void checkTermination() {
   Serial.println("), the last panel answering in chain order. SW202 on that panel ON, every other off");
 }
 
-void storeStatusReply(int pidx, const uint8_t *p) {
+void storeStatusReply(int pidx, const uint8_t *p, uint8_t len) {
   panel_status[pidx].got = true;
+  panel_status[pidx].has_uid = len >= REPLY_H_LEN;   // older panel firmware sends none
+  if (panel_status[pidx].has_uid) memcpy(panel_status[pidx].uid, p + 24, 8);
   panel_status[pidx].build_tag = getU32(p);
   panel_status[pidx].crc_errs = (uint16_t)p[10] | ((uint16_t)p[11] << 8);
   panel_status[pidx].term = p[9] & 0x02;
@@ -621,9 +624,15 @@ void printStatusReply(uint8_t addr, const uint8_t *p, uint8_t len) {
   Serial.print(ovr);
   Serial.print(" turn ");
   Serial.print(turn);
-  if (len >= REPLY_H_LEN) {
+  if (len >= REPLY_H_LEN_24) {
     Serial.print(" tmo ");
     Serial.print((uint16_t)p[22] | ((uint16_t)p[23] << 8));
+  }
+  if (len >= REPLY_H_LEN) {
+    char ub[17];
+    for (int i = 0; i < 8; i++) snprintf(ub + i * 2, 3, "%02X", p[24 + i]);
+    Serial.print("  uid ");
+    Serial.print(ub);
   }
   Serial.println();
 }
@@ -957,8 +966,8 @@ void parseRx() {
       last_reply_ms[pidx] = millis();
       panelSeen(pidx, f[KP_F_MASK] & KP_F_NOT_CONFIGURED);
       vndStreamRecord(addr, micros(), f);
-    } else if (cmd == 'h' && (len == REPLY_H_LEN || len == REPLY_H_LEN_OLD)) {
-      if (pidx >= 0) storeStatusReply(pidx, pay);
+    } else if (cmd == 'h' && (len == REPLY_H_LEN || len == REPLY_H_LEN_24 || len == REPLY_H_LEN_OLD)) {
+      if (pidx >= 0) storeStatusReply(pidx, pay, len);
       if (status_verbose) printStatusReply(addr, pay, len);
     } else if (cmd == 'w' && len == KP_WACK_LEN && pidx >= 0) {
       cfgAck(pidx, pay);
@@ -2538,6 +2547,12 @@ void loop() {
         Serial.print(PANEL_NAME[i]);
         Serial.print("\t id ");
         Serial.print(PANEL_IDS[i]);
+        if (panel_status[i].has_uid) {     // the sticker: last two bytes of the unique ID
+          char sb[8];
+          snprintf(sb, sizeof(sb), " %02X%02X", panel_status[i].uid[6], panel_status[i].uid[7]);
+          Serial.print("  sticker");
+          Serial.print(sb);
+        }
         // Never print a stale reading as if it were current.
         if (!panel_online[i]) {
           Serial.print("  NO REPLY for ");
