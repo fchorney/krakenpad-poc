@@ -3280,3 +3280,39 @@ not written up in this log.
 
 Master firmware note: `config was reset at boot` is set on master #3, since it
 has no saved config yet.
+
+### 2026-11-26 — first pad: 6 ms release debounce flashed
+
+Press 2 ms (unchanged), release 2 → 6 ms (`docs/PANEL_CONFIG.md` → "Press
+debounce"). The image was built from `32af0b5` with only that line changed, not
+from the current tree, so nothing else on the panels moves (image CRC-32
+`A7532AC3`, SHA-256 `8984bc3b…`; kept in
+`~/krakenpad-logs/2026-11-26-debounce6/` on the MacBook).
+
+- **Before:** nine panels on `B3B9E68B`, config matching.
+- **Update over the bus** (`panel_update.py`): all nine staged, CRC-verified
+  and installed.
+- **After:** build `49F67CE5`, 9/9 present, 100% polls, 0 panel CRC errors,
+  config matching, termination on DR, self-test slots 0–8 on their own IDs.
+- **Tap test, same day (the user: mashing, jacks, all panels;
+  joystick reports and the master's press/release times logged):** 797 presses
+  (U 102, L 239, C 241, R 127, D 88), the same count on both, no sequence
+  gaps, nothing left pressed. Shortest release seen 2.3 ms; about 40 releases
+  under 10 ms, 25 of them on C. Intent isn't known for mashing, so these
+  aren't classed as artefacts or real.
+- **Reading release gaps from now on:** with press 2 ms and release 6 ms, a
+  gap on INT is ~4 ms **shorter** than the time the panel was actually under
+  threshold, and a hold ~4 ms longer. Add 4 ms before comparing with the
+  2/2 ms sessions.
+- **First play on 6 ms, same day (~22 min, press/release times at the
+  master):** the user: "nothing seemed off". 3,141 presses (U 403, L 931,
+  C 658, R 705, D 444), every press and release paired.
+  - Re-presses under 30 ms after a release: 108 (3.4%).
+  - Whole press-to-press cycle under 50 ms: 8 (0.25%). Five of these are a
+    short press (~9–14 ms), a 3.2–3.9 ms gap, then the real press: a landing
+    bounce longer than 6 ms (~7–8 ms under threshold, by the +4 ms rule).
+  - About 17 more releases under 10 ms (observed) came after a step of
+    150 ms or more, 9 of them on C. Dips or quick re-steps: the log can't
+    say which.
+  - Not comparable with earlier sessions as a rate: other songs, shorter.
+

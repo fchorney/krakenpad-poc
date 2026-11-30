@@ -620,9 +620,9 @@ sensors from the user's second pad if needed. Logging plan in
 
 ## Press debounce (DECIDED and built 2026-10-22)
 
-- **2 ms on both edges, at panel level, on the press output (INT):** the OR
-  of the panel's channels must hold a new state for 2 ms before INT follows
-  it. Per channel there is still only hysteresis and the ~0.1 ms persistence
+- **Press 2 ms, release 6 ms** (~~2 ms on both edges~~), **at panel level, on
+  the press output (INT):** the OR of the panel's channels must hold a new
+  state that long before INT follows it. Per channel there is still only hysteresis and the ~0.1 ms persistence
   filter. The per-channel press bits in `'f'` (telemetry) are not debounced.
 - **Why:** the first logged play session (`docs/BRINGUP_LOG.md`) showed ~100
   presses (~1.6%) re-pressing within a few ms of a release, or whole press
@@ -637,6 +637,13 @@ sensors from the user's second pad if needed. Logging plan in
   stock's config carries a 4,000 µs panel debounce whose exact semantics are
   unverified). Real jacks in the session lifted for 10–30 ms, so a release
   debounce has to stay well under 10 ms or it merges fast jacks.
+- **DECIDED 2026-11-26 (the user): release 2 → 6 ms**, press unchanged, because
+  short unloads during a held step were still re-pressing. In the logs,
+  the 99-minute session (`docs/BRINGUP_LOG.md`) had 297
+  re-presses after a 3–10 ms release. ~~8 ms~~ was suggested; the user felt it
+  was a bit much. **Flashed to the first pad
+  2026-11-26; tap-tested and played ~22 min (nothing seemed off, the user).** A 3 ms press debounce
+  is a possible later step, kept separate so only one thing changes at a time.
 - **Fixed for now** (`PRESS_DEBOUNCE_US`, `RELEASE_DEBOUNCE_US` in
   `firmware/panel/c/main.c`). **Meant to become a pad config field** (the
   user), not editable yet; adding it is a config version bump.

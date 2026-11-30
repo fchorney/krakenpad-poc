@@ -1,6 +1,6 @@
 # Project status
 
-**Last updated 2026-11-15.** This is the one page for "where is the project right
+**Last updated 2026-11-26.** This is the one page for "where is the project right
 now". Update it alongside any change that moves it (rules in `CLAUDE.md`).
 Detail lives in the docs it links.
 
@@ -90,10 +90,11 @@ DeadSync integration (the user, 2026-10-23): `docs/TIMESTAMPED_INPUT.md`.
   can show; (1) run the self-test automatically, costing ~0.6 s of held
   input and no bus traffic each time. A config app would likely run the
   self-test at start-up anyway (`docs/BRINGUP_LOG.md`).
-- **`pad_cmd.py bus-h` missed a reply twice** in its first ~15 runs, then 0 in
+- ~~**`pad_cmd.py bus-h` missed a reply twice** in its first ~15 runs, then 0 in
   ~250 since, including 150 after random commands (2026-10-21). Cause
   unknown. The master now logs what each passthrough session heard, so a
-  repeat will say which side lost the reply (`docs/BRINGUP_LOG.md`).
+  repeat will say which side lost the reply (`docs/BRINGUP_LOG.md`).~~ **Dropped 2026-11-15 (the user): look into it if it
+  happens again.**
 - **Host LED frames, fixed 2026-10-21 at High Speed:** 12 × 64-byte writes
   took ~9 ms per frame with the bus running; protocol 2's one 1,024-byte
   packet takes 0.70 ms. At Full Speed it is still 15.5 ms (no headroom at
@@ -126,7 +127,10 @@ DeadSync integration (the user, 2026-10-23): `docs/TIMESTAMPED_INPUT.md`.
   → "Press debounce"). **Second session 2026-10-23 (99 min, DeadSync): re-presses
   3.6%, artefacts ~1.1% (from ~1.6%)**; none under 1 ms now (17 before), but
   wobble just over 2 ms still gets through. Not a controlled comparison
-  (another game, other songs). Whether to lengthen it: not decided.
+  (another game, other songs). ~~Whether to lengthen it: not decided.~~
+  **Release raised to 6 ms 2026-11-26** (the user; press stays 2 ms,
+  `docs/PANEL_CONFIG.md` → "Press debounce"). **Flashed to the first pad
+  2026-11-26** (build `49F67CE5`); tap test done. **First play the same day (~22 min): nothing seemed off** (the user); a real session is next.
 - **DeadSync shows the joystick report's sequence number as an axis**
   (confirmed by the user 2026-10-22, DeadSync stable on the Mac mini): every
   press and release on any panel shows `Gamepad 0: RawAxis [0xFF000001]
@@ -147,14 +151,15 @@ DeadSync integration (the user, 2026-10-23): `docs/TIMESTAMPED_INPUT.md`.
   ~~The report rate under many simultaneous presses~~
   **passed 2026-10-23** at `poll 0`: up to five panels down at once, 613
   presses, no lost transitions, one report per edge, joystick and telemetry
-  agree. The master's INT `glitches` counter read 24 (0 when idle):
-  unexplained, no press lost (`docs/BRINGUP_LOG.md`).
+  agree. ~~The master's INT `glitches` counter read 24 (0 when idle):
+  unexplained, no press lost~~ (dropped 2026-11-15, the user: look into it if it
+  recurs; `docs/BRINGUP_LOG.md`).
 - **Cable pulls and power cuts during play, from outside the pad: passed
   2026-10-23** (`docs/BRINGUP_LOG.md`): presses unaffected with the RS-485
   pulled, clean release/press on an INT pull, clean 12 V cuts at the rocker
-  and the XT30, DeadSync back 1–2 s after a USB replug. One 7 ms D press at a
+  and the XT30, DeadSync back 1–2 s after a USB replug. ~~One 7 ms D press at a
   rocker cut mid-song, not reproduced in ten more cuts (six at rest, four
-  standing on L and R); cause unknown.
+  standing on L and R); cause unknown.~~ (Dropped 2026-11-15, the user: look into it if it recurs.)
   **Inside the pad (panel D lifted), same day: passed**: D's 12 V (a held
   press registers at boot), D's RS-485 IN pulled mid-chain (the cut-off six
   breathe and still press; the rest 0 CRC errors unterminated), and the FSR
@@ -183,7 +188,7 @@ DeadSync integration (the user, 2026-10-23): `docs/TIMESTAMPED_INPUT.md`.
   through four stalls of up to ~100 ms, each matching a Time Machine snapshot
   to the second (`docs/BRINGUP_LOG.md`). Not tested: the SDK's reader
   through a snapshot.
-- **11 panels soldered (2026-11-13), all 11 through stages 0–2 and SWD** (2026-11-14; `352D` had a bridged West FSR socket, fixed). **Stage 3 and the gameplay firmware done for all 11 (2026-11-14 evening)**, on master #3 as pad 2; **the overnight soak at `poll 0` passed 2026-11-14/15** (12 h 22 min, 45.5 M polls, 0 CRC, 0 panel errors, no reboot, no phantom input; the master's vendor-stream drop counter rose 0 to 15, cause unknown: `docs/BRINGUP_LOG.md`). In use as D and DR: `352D` and `132F`; the swaps are `712D` and `1B2D`. **Bootloader checks V2, V3, V4 passed on `092F`; V1 passed for all 11** (`'Q'` read tag `C5234B1B` over the bus); V5 and V6 not run (`docs/FIELD_UPDATE.md`).
+- **11 panels soldered (2026-11-13), all 11 through stages 0–2 and SWD** (2026-11-14; `352D` had a bridged West FSR socket, fixed). **Stage 3 and the gameplay firmware done for all 11 (2026-11-14 evening)**, on master #3 as pad 2; **the overnight soak at `poll 0` passed 2026-11-14/15** (12 h 22 min, 45.5 M polls, 0 CRC, 0 panel errors, no reboot, no phantom input; the master's vendor-stream drop counter rose 0 to 15, a host-stall overflow indicator, not pursued (the user, 2026-11-15): `docs/BRINGUP_LOG.md`). In use as D and DR: `352D` and `132F`; the swaps are `712D` and `1B2D`. **Bootloader checks V2, V3, V4 passed on `092F`; V1 passed for all 11** (`'Q'` read tag `C5234B1B` over the bus); V5 and V6 not run (`docs/FIELD_UPDATE.md`).
 - **Harness, from the install (2026-10-22):** almost every cable is a little
   long (INT quite long); RS-485 master → `UL` (60 cm) is too short; the INT
   labels under heat-shrink make the panel end too stiff to plug in easily; the
@@ -212,6 +217,14 @@ DeadSync integration (the user, 2026-10-23): `docs/TIMESTAMPED_INPUT.md`.
   grounds, the bus figures stand (`docs/BRINGUP_LOG.md`).
 
 ## Next steps (firmware/software)
+
+- **When the user is back (2026-11-15): put the current firmware on the first
+  pad (master #2) and play a proper session on it**, to see whether the faster
+  bus and poll interleaving cause any problem at all (and the unique ID in `'h'`).
+  Master first, then the panels: a master built before 2026-11-15 drops the new
+  32-byte `'h'` as the wrong length (`docs/RS485_PROTOCOL.md`). Interleaving has
+  only had a 2.5 min idle test so far; an overnight soak with it and a look at the
+  LEDs are still to do (`docs/BRINGUP_LOG.md`).
 
 - ~~**RP2040 unique ID over the bus**~~ **done 2026-11-15** (the user's 2026-11-14 request): the `'h'` reply carries it, the master's heartbeat shows `sticker XXXX` per panel, and all nine matched their stickers (`docs/RS485_PROTOCOL.md`, `docs/BRINGUP_LOG.md`). The bootloader's `'Q'` and the USB pad-status struct don't carry it yet. All nine panels run app `A55FB907` and the master was re-flashed with it.
 
@@ -322,8 +335,11 @@ so far is the 8.5 h overnight soak (2026-10-23/24, test 3).
    (two meters), ~12% under the model; `H` steady state at full white 0
    errors on all nine (`docs/BRINGUP_LOG.md`). Bus errors after a 12 V power-up
    are panels booting into live traffic: random panels each time, none with
-   traffic paused, and they stop once every panel is up. Still to do: a
-   re-run **under the trunk fuse**, now fitted (the user, 2026-10-24).
+   traffic paused, and they stop once every panel is up. ~~Still to do: a
+   re-run under the trunk fuse, now fitted (the user, 2026-10-24).~~ **Done, the
+   user says (2026-11-15): master #2 and the first pad, in its frame, under the
+   fuse.** That run isn't in `docs/BRINGUP_LOG.md`; its duration and current are
+   TODO, if the user remembers them.
 2. **Thermal.** Includes `U303` at real load, which so far has only been checked
    as "barely warm" on 12 V alone, on one board (`docs/DUAL_PANEL.md`).
 3. **Overnight bus soak: passed 2026-10-23/24** at `poll 0`, 8 h 28 min,
