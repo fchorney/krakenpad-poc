@@ -620,7 +620,7 @@ sensors from the user's second pad if needed. Logging plan in
 
 ## Press debounce (DECIDED and built 2026-10-22)
 
-- **Press 2 ms, release 6 ms** (~~2 ms on both edges~~), **at panel level, on
+- **Press 2 ms, release 10 ms** (~~2 ms on both edges~~, ~~release 6 ms~~), **at panel level, on
   the press output (INT):** the OR of the panel's channels must hold a new
   state that long before INT follows it. Per channel there is still only hysteresis and the ~0.1 ms persistence
   filter. The per-channel press bits in `'f'` (telemetry) are not debounced.
@@ -636,7 +636,9 @@ sensors from the user's second pad if needed. Logging plan in
 - **Why 2 ms:** a start (the user; ~~4 ms~~ was the first suggestion, and
   stock's config carries a 4,000 µs panel debounce whose exact semantics are
   unverified). Real jacks in the session lifted for 10–30 ms, so a release
-  debounce has to stay well under 10 ms or it merges fast jacks.
+  debounce has to stay well under 10 ms or it merges fast jacks. (Revisited
+  2026-11-30: 10 ms chosen anyway, see below; it merges only off-times under
+  10 ms.)
 - **DECIDED 2026-11-26 (the user): release 2 → 6 ms**, press unchanged, because
   short unloads during a held step were still re-pressing. In the logs,
   the 99-minute session (`docs/BRINGUP_LOG.md`) had 297
@@ -644,6 +646,18 @@ sensors from the user's second pad if needed. Logging plan in
   was a bit much. **Flashed to the first pad
   2026-11-26; tap-tested and played ~22 min (nothing seemed off, the user).** A 3 ms press debounce
   is a possible later step, kept separate so only one thing changes at a time.
+- **DECIDED 2026-11-30 (the user): release 6 → 10 ms**, press unchanged. On
+  6 ms, across 11,720 presses of play (2026-11-27 and 2026-11-30), the
+  re-presses piled up just above the floor: 37 gaps under 6 ms between a
+  release and the next press on the same arrow, most at 2–4 ms, i.e. dips of
+  ~6–8 ms under threshold (+4 ms rule, `docs/BRINGUP_LOG.md` 2026-11-26).
+  17 were landing bounces (a contact under 30 ms, a short gap, the real
+  press), 20 dips during a held step. Gaps then thin out from ~5 to ~15 ms
+  and rise again from ~20 ms, where deliberate re-steps start. 10 ms filters
+  the pile; 19 more with dips of 10–14 ms are left, on purpose. **Watch:**
+  the 2026-10-23 note above (jacks lifted 10–30 ms) puts the fastest jacks
+  at the edge of 10 ms; a merged jack would show as a missed note. Flashed to
+  the first pad 2026-11-30 (build `A3B0B182`).
 - **Fixed for now** (`PRESS_DEBOUNCE_US`, `RELEASE_DEBOUNCE_US` in
   `firmware/panel/c/main.c`). **Meant to become a pad config field** (the
   user), not editable yet; adding it is a config version bump.

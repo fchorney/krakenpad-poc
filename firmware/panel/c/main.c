@@ -82,10 +82,12 @@ static const char *FSR_NAME[NUM_FSR] = {"South", "West", "North", "East"};
 // this long before INT follows it. At panel level, weight passing from one
 // sensor to another doesn't release the panel. A constant delay, so a game's
 // global offset absorbs the press side. Release raised to 6 ms (the user,
-// 2026-11-26): short unloads during a held step re-pressed. Fixed for now; meant to become a pad
+// 2026-11-26): short unloads during a held step re-pressed. Then to 10 ms
+// (the user, 2026-11-30): on 6 ms the re-presses piled up at dips of 6-8 ms
+// (landing bounces and mid-step dips). Fixed for now; meant to become a pad
 // config field (docs/PANEL_CONFIG.md → "Press debounce").
 #define PRESS_DEBOUNCE_US      2000
-#define RELEASE_DEBOUNCE_US    6000
+#define RELEASE_DEBOUNCE_US    10000
 
 #define LED_FALLBACK_MS   100   // no 'L' for this long -> normal mode goes dark
 #define LED_REFRESH_MS    16

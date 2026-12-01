@@ -3374,3 +3374,22 @@ beginner chart, about 4 minutes of play in all.
 - **Not measured:** FSR age at press time. The heartbeat prints FSR every
   5 s and no age, so ~9 ms (one reply per panel at 113 Hz) is inferred from
   the rate.
+
+### 2026-11-30 — first pad: 10 ms release debounce flashed
+
+Press 2 ms (unchanged), release 6 → 10 ms (`docs/PANEL_CONFIG.md` → "Press
+debounce", where the reasoning is). Image built in a fresh directory from the
+current tree plus that line: 48,116 B, CRC-32 `6D1AA79A`, build **`A3B0B182`**;
+it differs from `707B229E` (`C4A28242`) in 7 bytes, the constant and the build
+stamp. Files in `~/krakenpad-logs/2026-11-30-debounce10/` on the MacBook.
+
+- **Update over the bus** (`panel_update.py`, master #2): all nine from
+  `707B229E`, staged, CRC-verified, installed.
+- **After:** 9/9 present, 0 panel CRC errors, config matching, termination
+  on DR, self-test slots 0–8 on their own IDs. Polls 100% (D 99%: the window
+  artefact above).
+- **Not yet:** a tap test and play. Reading gaps from now on: a gap on INT is
+  ~8 ms shorter than the time under threshold (10 − 2), a hold ~8 ms longer.
+- Build trap hit again: the Homebrew `arm-none-eabi-gcc` on PATH fails with
+  `nosys.specs` missing; the cask toolchain must come first on PATH
+  (`docs/PANEL_BRINGUP.md`).

@@ -169,8 +169,8 @@ transceiver, flash, level shifter, LDO cascade, power-OR) are in
 `docs/DUAL_PANEL.md` → "Part choices and their history".
 
 - **Core 0:** tight FSR sampling loop (hysteresis + persistence, then a
-  panel-level debounce: **2 ms press, 6 ms release**, release raised from 2 ms
-  2026-11-26) driving the
+  panel-level debounce: **2 ms press, 10 ms release**, release raised 2 → 6 ms
+  2026-11-26, 6 → 10 ms 2026-11-30) driving the
   open-drain INT line. Nothing else runs there, so the press path never waits.
 - **Core 1:** RS-485 responder, LED rendering (PIO fed by DMA), 12V sense, USB
   console.
