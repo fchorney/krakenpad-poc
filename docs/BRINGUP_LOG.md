@@ -3316,3 +3316,40 @@ from the current tree, so nothing else on the panels moves (image CRC-32
     say which.
   - Not comparable with earlier sessions as a rate: other songs, shorter.
 
+
+### 2026-11-30 — first pad: current master and panel firmware, poll interval 0
+
+The first pad had been running older firmware: master from `32af0b5` and
+panels `49F67CE5` (`32af0b5` + the 6 ms release). Both brought to the current
+tree. Files and captures in `~/krakenpad-logs/2026-11-30-update/` on the MacBook.
+
+- **Master #2** (serial 19755070) flashed with the master at `98b9fcd`:
+  the LED frame spread over the period (2026-11-15) and the **poll interval
+  default changed 5 → 0 ms** the same evening (the user: "the default should
+  be 0 now for all modes"). Build tag `27AC43E1`.
+  - The same master at 5 ms first (`0cad03a`): 60 s idle stream **21.0 Hz per
+    panel**, 0 gaps, 0 CRC (the old schedule gave ~14).
+  - At 0 ms: 60 s idle stream **113.5 Hz per panel**, 0 gaps, reader backlog
+    peak 20 packets (never 30), 0 CRC, every config matching.
+- **Panels** updated over the bus (`panel_update.py`) from `A7532AC3`
+  (build `49F67CE5`) to a clean build of the current tree: image CRC-32
+  `707B229E`, 48,116 B, build **`C4A28242`**. All nine staged, CRC-verified,
+  installed. The cached `firmware/panel/c/build` image was *not* the current
+  tree (48,132 B from 2026-11-26), so the image was built in a fresh directory.
+- **After:** 9/9 present, termination on DR, self-test slots 0–8 on their own
+  IDs, and every panel's `'h'` is the 32-byte reply with the unique ID.
+- **Presses at 0 ms** (`hid_monitor.py`, the user stepping): 117 presses
+  (C 43, D 27, R 26, L 12, U 9), 117 releases, no sequence jumps, nothing left
+  pressed. Shortest hold 12.6 ms; shortest re-press gap 4.4 ms (host-side
+  times).
+- **Polls answered reads 99% on one panel at a time** (U, then DL, then all
+  100%), with 0 CRC and no stream gaps. **Inferred, not checked on the bus:**
+  a window-boundary artefact: at 0 ms a poll is nearly always in flight when
+  the counting window rolls, so its reply lands in the next window, and
+  `pollPct()` truncates one window to 99% and caps the next at 100%.
+- **Corners read 12–18 raw on all four sensors** (UL, UR, DL, DR), the
+  empty-socket range; the same in the 2026-11-30 logs before the update, so
+  not caused by it. On 2026-10-22 presses passed on all 16 corner sockets, so
+  when and why the corners changed is **TODO (ask the user)**.
+- **Not run on this firmware:** a play session at 0 ms, an overnight soak with
+  interleaving on this pad, a look at the LEDs.

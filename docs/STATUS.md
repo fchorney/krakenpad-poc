@@ -130,7 +130,7 @@ DeadSync integration (the user, 2026-10-23): `docs/TIMESTAMPED_INPUT.md`.
   (another game, other songs). ~~Whether to lengthen it: not decided.~~
   **Release raised to 6 ms 2026-11-26** (the user; press stays 2 ms,
   `docs/PANEL_CONFIG.md` → "Press debounce"). **Flashed to the first pad
-  2026-11-26** (build `49F67CE5`); tap test done. **First play the same day (~22 min): nothing seemed off** (the user); a real session is next.
+  2026-11-26** (build `49F67CE5`); tap test done. Now `C4A28242` (current tree, 2026-11-30). **First play the same day (~22 min): nothing seemed off** (the user); a real session is next.
 - **DeadSync shows the joystick report's sequence number as an axis**
   (confirmed by the user 2026-10-22, DeadSync stable on the Mac mini): every
   press and release on any panel shows `Gamepad 0: RawAxis [0xFF000001]
@@ -218,8 +218,11 @@ DeadSync integration (the user, 2026-10-23): `docs/TIMESTAMPED_INPUT.md`.
 
 ## Next steps (firmware/software)
 
-- **When the user is back (2026-11-15): put the current firmware on the first
-  pad (master #2) and play a proper session on it**, to see whether the faster
+- ~~**When the user is back (2026-11-15): put the current firmware on the first
+  pad (master #2)**~~ **Done 2026-11-30:** master #2 on `98b9fcd` (poll interval
+  0), panels on `C4A28242` (unique ID + 6 ms release); status, self-test, `'h'`,
+  60 s stream (113.5 Hz per panel, 0 gaps, 0 CRC) and presses on U/L/C/R/D
+  passed (`docs/BRINGUP_LOG.md`). **Still to do: play a proper session on it**, to see whether the faster
   bus and poll interleaving cause any problem at all (and the unique ID in `'h'`).
   Master first, then the panels: a master built before 2026-11-15 drops the new
   32-byte `'h'` as the wrong length (`docs/RS485_PROTOCOL.md`). Interleaving has
