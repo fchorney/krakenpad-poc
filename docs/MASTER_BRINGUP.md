@@ -84,7 +84,7 @@ five need no panels and no 12V.
 | `g` | underglow chase — one group lit at a time, 1 → 44 from the connector, 300 ms each |
 | `g <n>` | light underglow group *n* (1–44) alone and hold it |
 | `x` | pause/resume LED frames + FSR polling |
-| `poll [ms]` | FSR poll interval, 0–50 ms (default 5), until reboot; no number prints it. For the telemetry rate test (added 2026-10-23) |
+| `poll [ms]` | FSR poll interval, 0–50 ms (default **0** since 2026-11-30; was 5), until reboot; no number prints it. Added 2026-10-23 for the telemetry rate test |
 | `usbpoll [s]` | the host's joystick poll interval: for *s* seconds (1–60, default 2) a report is always waiting, and the gaps between the host's takes are timed (count, min / median / p99 / p99.9 / max, rate, a 25 µs histogram). Presses are held back while it runs and reported when it ends (added 2026-10-23) |
 | `I` | slot ↔ panel-ID self-test (needs panels) |
 | `b` | broken-header test of the panel parser timeout: a lone header claiming 80 bytes, a 2 ms gap, then `'H'` to IDs 0–8. PASS = 9/9 answered, each with `tmo` up by one. Pauses traffic while it runs (added 2026-10-20) |

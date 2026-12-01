@@ -82,10 +82,11 @@ constexpr uint8_t  PKT_MAX_PAYLOAD = 80;
 constexpr uint8_t  BROADCAST = 0xFF;
 constexpr int      NUM_LEDS = 25;
 constexpr uint32_t FRAME_INTERVAL_MS = 16;    // ~60Hz per-panel addressed frames
-constexpr uint32_t POLL_INTERVAL_MS = 5;      // 200Hz FSR telemetry poll, independent of LED rate
-// The console's `poll <ms>` changes it until the next reboot: the telemetry
-// rate test (docs/STATUS.md, next step 9) steps it down to find how fast
-// polling can go before replies are lost.
+constexpr uint32_t POLL_INTERVAL_MS = 0;      // FSR telemetry poll: 0 = a poll whenever the reply window closes
+// 0 since 2026-11-30 (was 5 ms, ~21 Hz per panel; 0 gives ~114 Hz per panel
+// with LED frames, 0 errors in the soaks: docs/STATUS.md, next step 9). The
+// reply window, not this interval, is what protects replies. The console's
+// `poll <ms>` changes it until the next reboot.
 uint32_t poll_interval_ms = POLL_INTERVAL_MS;
 constexpr uint32_t STREAM_INTERVAL_MS = 33;   // ~30Hz print rate when streaming ('t' to toggle)
 
@@ -1951,7 +1952,7 @@ void printHelp() {
     "  g                          underglow chase, one group at a time\r\n"
     "  g <n>                      light underglow group n (1-44) alone and hold\r\n"
     "  x                          pause/resume LED frames + FSR polling\r\n"
-    "  poll [ms]                  FSR poll interval, 0-50 ms (default 5); not saved\r\n"
+    "  poll [ms]                  FSR poll interval, 0-50 ms (default 0); not saved\r\n"
     "  I                          slot <-> panel-ID self-test (needs panels)\r\n"
     "  b                          broken-header test: panel parser timeout\r\n"
     "  j                          USB: pad input and vendor interface counters\r\n"

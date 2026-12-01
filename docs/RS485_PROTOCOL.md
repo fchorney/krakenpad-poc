@@ -374,6 +374,10 @@ polls that collided. At 9 panels that is **~14 Hz telemetry per panel**, a
 ~72 ms sweep rather than the 45 ms estimated above. Not on the gameplay path
 (presses travel on INT). Interleaving polls into the LED burst is the obvious
 next step, and it is deferred until all nine panels are on the bus.
+Interleaving was built 2026-11-15 (one `'L'` per loop pass, polls in the gaps),
+and the poll interval default went from 5 ms to **0** on 2026-11-30: a poll
+goes out whenever the reply window has closed, about 114 Hz per panel at 60 Hz
+LEDs. The pacing rule still holds; the reply window is what enforces it.
 
 **Done 2026-11-15 (master `loop()`):** the nine `'L'` packets are no longer one
 blocking burst. A frame is sent one panel at a time, each `FRAME_INTERVAL_MS /

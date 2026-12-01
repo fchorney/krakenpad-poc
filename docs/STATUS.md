@@ -1,6 +1,6 @@
 # Project status
 
-**Last updated 2026-11-26.** This is the one page for "where is the project right
+**Last updated 2026-11-30.** This is the one page for "where is the project right
 now". Update it alongside any change that moves it (rules in `CLAUDE.md`).
 Detail lives in the docs it links.
 
@@ -306,7 +306,10 @@ How the SDK and firmware share values after the repos split is open
    5 ms 12.7 Hz, 2 ms 33.5 Hz, 1 ms 61.3 Hz, **0 ms (a poll whenever the
    reply window closes) 113.4 Hz per panel, 0 errors of any kind**, LED
    frames held at 62.5 Hz. Master console `poll [ms]` sets it until reboot;
-   the default is still 5 ms. **Presses at 0 ms passed the same day** (a
+   ~~the default is still 5 ms~~ **DECIDED 2026-11-30 (the user): default 0 ms
+   for every mode** (KrakenPad and the private SMX build); "play at the chosen
+   rate" below is the next session. With the LED frame spread over the period
+   (2026-11-15), 5 ms gave 21 Hz per panel and 0 ms ~114 Hz (pad 2, 120 s idle). **Presses at 0 ms passed the same day** (a
    35 s five-panel shuffle: rate and errors as idle). **A long run at 0 ms
    passed 2026-10-23/24** (8.5 h overnight, idle: long-run test 3 below).
    Still to do before changing it: play at the chosen rate. The
