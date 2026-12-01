@@ -311,11 +311,13 @@ How the SDK and firmware share values after the repos split is open
    frames held at 62.5 Hz. Master console `poll [ms]` sets it until reboot;
    ~~the default is still 5 ms~~ **DECIDED 2026-11-30 (the user): default 0 ms
    for every mode** (KrakenPad and the private SMX build); "play at the chosen
-   rate" below is the next session. With the LED frame spread over the period
+   rate" below passed 2026-11-30 evening. With the LED frame spread over the period
    (2026-11-15), 5 ms gave 21 Hz per panel and 0 ms ~114 Hz (pad 2, 120 s idle). **Presses at 0 ms passed the same day** (a
    35 s five-panel shuffle: rate and errors as idle). **A long run at 0 ms
    passed 2026-10-23/24** (8.5 h overnight, idle: long-run test 3 below).
-   Still to do before changing it: play at the chosen rate. The
+   ~~Still to do before changing it: play at the chosen rate.~~ **First play
+   at 0 ms passed 2026-11-30 evening** (two songs, 0 CRC, ~113 Hz per panel:
+   `docs/BRINGUP_LOG.md`). The
    12.6 Hz per panel is set by the scheduler, not the bus.
    `POLL_INTERVAL_MS = 5` caps polling at 200/s, about 22 Hz per panel even
    with no LED traffic. The 60 Hz `'L'` burst then blocks `write()` for ~7 ms

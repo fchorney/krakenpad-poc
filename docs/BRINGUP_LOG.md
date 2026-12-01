@@ -3349,7 +3349,28 @@ tree. Files and captures in `~/krakenpad-logs/2026-11-30-update/` on the MacBook
   `pollPct()` truncates one window to 99% and caps the next at 100%.
 - **Corners read 12–18 raw on all four sensors** (UL, UR, DL, DR), the
   empty-socket range; the same in the 2026-11-30 logs before the update, so
-  not caused by it. On 2026-10-22 presses passed on all 16 corner sockets, so
-  when and why the corners changed is **TODO (ask the user)**.
-- **Not run on this firmware:** a play session at 0 ms, an overnight soak with
-  interleaving on this pad, a look at the LEDs.
+  not caused by it. **Answered 2026-11-30 (the user):** the corners have no
+  FSRs in them on purpose. The game played on this pad doesn't use the corner
+  panels, so they are normally left unpopulated. The 2026-10-22 corner test
+  used one borrowed FSR moved socket to socket, so all 16 corner sockets work;
+  the 12–18 reading is the expected empty socket.
+- **Not run on this firmware:** ~~a play session at 0 ms~~ (first play
+  below, the same evening), an overnight soak with interleaving on this pad,
+  a look at the LEDs.
+
+**First play at 0 ms, 2026-11-30 evening** (same firmware: master
+`27AC43E1`, panels `C4A28242`; the master's debug UART logged throughout,
+20:18–20:36, after a power-cycle at 20:19): two songs, an easy chart and a
+beginner chart, about 4 minutes of play in all.
+- **Boot:** all nine panels replying with their stickers, config 9/9
+  matching.
+- **Bus at the end (20:36):** 1,038,968 / 1,038,968 poll replies, 570,886 LED
+  frames, **0 CRC errors**, 9/9 configs matching. About 5,100 replies per 5 s
+  heartbeat, so ~113 Hz per panel, as idle. Earlier heartbeats showed one
+  reply short (e.g. 23,017 / 23,018): the poll in flight when the heartbeat
+  printed.
+- **Presses:** easy chart on L, C, R, D; beginner chart on L 106, R 99, C 47,
+  D 11, U 6. Press and release lines in step, nothing left pressed.
+- **Not measured:** FSR age at press time. The heartbeat prints FSR every
+  5 s and no age, so ~9 ms (one reply per panel at 113 Hz) is inferred from
+  the rate.
