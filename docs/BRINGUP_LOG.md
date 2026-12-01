@@ -3388,8 +3388,18 @@ stamp. Files in `~/krakenpad-logs/2026-11-30-debounce10/` on the MacBook.
 - **After:** 9/9 present, 0 panel CRC errors, config matching, termination
   on DR, self-test slots 0–8 on their own IDs. Polls 100% (D 99%: the window
   artefact above).
-- **Not yet:** a tap test and play. Reading gaps from now on: a gap on INT is
+- ~~**Not yet:** a tap test and play.~~ Reading gaps from now on: a gap on INT is
   ~8 ms shorter than the time under threshold (10 − 2), a hold ~8 ms longer.
+- **Tap test, same evening** (the user: single steps on all five, quick
+  jacks, weight shifts during holds; master press/release times on the debug
+  UART and `hid_monitor.py`, `uart-tap.log` / `hid-tap.out` in the folder
+  above): **250 presses, 250 releases** (U 43, L 43, C 82, R 54, D 28), every
+  press paired, no joystick sequence gaps. Shortest hold 16.2 ms. Six gaps
+  under 10 ms (C 5, L 1): 2.1, 2.5, 3.1, 3.9, 4.0, 9.4 ms, i.e. ~10–12 ms
+  under threshold by the +8 ms rule; five of them on C after holds of
+  31–80 ms, during the jacks. Fast jacks or bounces: the log can't say which.
+  Not comparable with 11-26's tap test as a rate (other tapping); there,
+  ~40 of 797 releases were under 10 ms.
 - Build trap hit again: the Homebrew `arm-none-eabi-gcc` on PATH fails with
   `nosys.specs` missing; the cask toolchain must come first on PATH
   (`docs/PANEL_BRINGUP.md`).
