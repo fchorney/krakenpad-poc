@@ -55,11 +55,18 @@
 
 // 'f' reply: raw u16 x4, tare u16 x4 (both LE, channel order), then a byte
 // with the pressed mask in bits 0-3; bit 7 is set from boot until the first
-// accepted 'W'. Panel firmware before config version 2 sent 9 bytes (no tare).
-#define KP_F_LEN             17
+// accepted 'W'; then the dip floor, u16 LE (since 2026-12-02): while INT showed
+// the panel pressed, the lowest panel peak since the last reply, in raw counts
+// above tare, where the panel peak is the highest active channel; 0xFFFF if
+// INT was released the whole time. Older panel firmware sends 17 bytes (no
+// floor), and before config version 2, 9 (no tare).
+#define KP_F_LEN             19
+#define KP_F_LEN_V2          17
 #define KP_F_LEN_V1          9
 #define KP_F_TARE            8    // offset of the tares
 #define KP_F_MASK            16   // offset of the mask byte (8 in the 9-byte form)
+#define KP_F_FLOOR           17   // offset of the dip floor
+#define KP_F_FLOOR_NONE      0xFFFF
 #define KP_F_PRESSED_MASK    0x0F
 #define KP_F_NOT_CONFIGURED  0x80
 

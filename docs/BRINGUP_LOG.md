@@ -3403,3 +3403,37 @@ stamp. Files in `~/krakenpad-logs/2026-11-30-debounce10/` on the MacBook.
 - Build trap hit again: the Homebrew `arm-none-eabi-gcc` on PATH fails with
   `nosys.specs` missing; the cask toolchain must come first on PATH
   (`docs/PANEL_BRINGUP.md`).
+
+### 2026-12-02 — first pad: first long session on the 10 ms release
+
+Master #2, panels on `A3B0B182` (press 2 ms, release 10 ms). The master's
+debug UART logged throughout, 09:39–12:32; files under `~/krakenpad-logs/`
+on the MacBook, dated 2026-12-02 (`uart.log`, and `uart-mapcheck.log` for the
+arrow check at 09:16: U, L, C, R, D one each, all on the right panels).
+
+- **Bus:** 0 CRC errors all session, 9/9 configs matching, every heartbeat
+  with all nine panels.
+- **Presses:** 11,765 in ~119 min of charts, every press paired with a
+  release. Shortest hold 10.3 ms, as the 10 ms release now allows nothing
+  shorter on INT.
+- **Charts using L, C, R** (89 min): 6,693 presses; gaps between a release
+  and the next press on the same arrow under 10 ms **17**, under 30 ms **47
+  (0.7%)**; hold p10 / median / p90 124 / 266 / 619 ms. On 6 ms
+  (2026-11-30, same kind of charts, 4,269 presses): 10 and 29 (0.7%). Per
+  1000 presses that is 2.5 against 2.3 under 10 ms: **no measurable change**
+  in this measure.
+- **Charts using all five** (30 min): 4,269 presses; under 10 ms **11**,
+  under 30 ms **36 (0.8%)**, C the most (21 of 1,058, 2.0%); hold 120 / 279 /
+  582 ms.
+- **Kind of short gap** (both kinds of chart together, 32 under 10 ms): 24
+  after a hold of 40 ms or more (a dip during a step), 8 after a contact
+  under 40 ms (a landing bounce). By the +8 ms rule these are 12–18 ms under
+  threshold, so the 10 ms release passes them as real lifts.
+- **Same arrow pressed again within 70 ms** (faster than any chart note):
+  38, 3.2 per 1000.
+- **Missed notes:** the user felt some on L in one song and puts them down
+  to a held press (the other foot resting on the arrow, so it can't release
+  and retrigger), i.e. technique, not the pad. The log agrees as far as it
+  can: L paired all session and its short gaps are in proportion to its
+  presses. A merged fast jack can't be counted from INT alone (it reads as one
+  long press).

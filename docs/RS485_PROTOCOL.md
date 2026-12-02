@@ -78,14 +78,28 @@ resync".
 
 ### `'f'` — FSR data (panel → master, reply only)
 
-- addr = panel ID, **len 17** (since 2026-10-22; ~~len 9~~ before, with no
-  tares, which the master still accepts from older panel firmware)
+- addr = panel ID, **len 19** (since 2026-12-02, with the dip floor; ~~len
+  17~~ from 2026-10-22, ~~len 9~~ before that with no tares; the master still
+  accepts both from older panel firmware)
 - Payload: 4 × uint16 little-endian raw ADC values (channels 0–3), **then 4 ×
   uint16 tares** (each channel's tracked rest value, raw counts;
   `docs/PANEL_CONFIG.md` → "Tare and calibrated values"), then 1 byte pressed
   bitmask (bit i = channel i pressed, post-hysteresis/persistence). Offsets
   and lengths: `KP_F_*` in `firmware/shared/panel_config.h`.
-- Reply window (5 + 17) × 10 + 260 = **480 µs** (was 400 µs).
+- **Then the dip floor**, uint16 LE (offset 17, since 2026-12-02): while the
+  panel's INT showed it pressed, the lowest *panel peak* since its previous
+  `'f'` reply, where the panel peak is the highest active channel's raw value
+  above its tare (0 at or below tare). `0xFFFF` if INT was released the whole
+  interval. Core 0 measures it at its full ~100 kHz loop rate, so a dip
+  between two polls (~9 ms apart) shows at its true depth, which the raw
+  values (a snapshot at reply time) can miss. It says how far held steps sag
+  toward the release threshold (`docs/PANEL_CONFIG.md` → "Press debounce").
+  Not carried over USB yet: the vendor stream keeps the 17-byte form.
+- **Update order:** a master from before 2026-12-02 rejects the 19-byte reply,
+  so its panels would look absent (presses still work: INT is separate).
+  Update the master first, then the panels.
+- Reply window (5 + 19) × 10 + 260 = **500 µs** (480 µs at 17 bytes, 400 µs
+  at 9).
 - Bit 7 of the last byte = **not configured since boot** (decided 2026-10-20,
   **built 2026-10-20, not yet run on a board**). Set at every boot, cleared by
   the first accepted `'W'`; the master sends that panel its config at its next

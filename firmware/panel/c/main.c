@@ -201,6 +201,18 @@ static volatile bool     g_int_asserted = false;
 static volatile bool     g_int_enable = false;  // set when bus mode starts
 static volatile bool     g_int_hold   = false;  // force released (reboot path)
 static volatile uint8_t  g_ident_req_ms = 0;    // core 1 sets, core 0 clears
+// The dip floor for the 'f' reply: while INT shows the panel pressed, the
+// lowest "panel peak" core 0 has seen since the last reply, where the panel
+// peak is the highest active channel's raw value above its tare (0 at or below
+// tare). KP_F_FLOOR_NONE if INT was released for the whole interval. It is
+// how far a held step sagged between two polls, at core 0's full sample rate:
+// the margin a release threshold has to stay under to ride through it. Core 0
+// writes g_floor; core 1 reads it for the reply, then sets g_floor_reset,
+// which core 0 clears as it starts a new interval. A sample landing between
+// core 1's read and core 0's next pass (~10 us) is lost; that is the price of
+// no lock.
+static volatile uint16_t g_floor = KP_F_FLOOR_NONE;
+static volatile bool     g_floor_reset = false;
 
 static uint8_t g_dip = 15;   // read once at boot
 
@@ -288,10 +300,12 @@ static void fsr_loop(void) {
     bool     panel_on = false;            // debounced: what INT shows
     bool     panel_pending = false;       // the channels disagree with panel_on
     uint32_t panel_pending_since = 0;
+    uint16_t floor_run = KP_F_FLOOR_NONE;   // this interval's dip floor
 
     while (true) {
         const thresholds_t *cfg = g_thr;
         uint8_t mask = 0;
+        int32_t peak = 0;                     // panel peak, raw counts above tare
         for (int i = 0; i < NUM_FSR; i++) {
             adc_select_input(i);
             uint16_t v = adc_read() & 0x0FFF;
@@ -299,6 +313,8 @@ static void fsr_loop(void) {
             // A disabled or unpopulated channel still reports its raw value
             // but never presses; disabling a pressed channel releases it.
             if (!cfg->active[i]) { pressed[i] = false; streak[i] = 0; continue; }
+            int32_t above = (int32_t)v - (int32_t)g_tare[i];
+            if (above > peak) peak = above;
             bool want = pressed[i];
             if (pressed[i]) { if (v <= cfg->rel[i])   want = false; }
             else            { if (v >= cfg->press[i]) want = true;  }
@@ -323,6 +339,10 @@ static void fsr_loop(void) {
             panel_on = raw_on;
             panel_pending = false;
         }
+
+        if (g_floor_reset) { floor_run = KP_F_FLOOR_NONE; g_floor_reset = false; }
+        if (panel_on && peak < (int32_t)floor_run) floor_run = (uint16_t)peak;
+        g_floor = floor_run;
 
         uint8_t req = g_ident_req_ms;
         if (req) { ident_start = now; ident_len = req * 1000u; g_ident_req_ms = 0; }
@@ -598,6 +618,8 @@ static void rs485_handle(uint8_t cmd, uint8_t addr, const uint8_t *pay, uint8_t 
             kp_put_u16(&r[KP_F_TARE + i * 2], g_tare[i]);
         }
         r[KP_F_MASK] = (uint8_t)(g_pressed_mask | (g_configured ? 0 : KP_F_NOT_CONFIGURED));
+        kp_put_u16(&r[KP_F_FLOOR], g_floor);
+        g_floor_reset = true;
         rs485_send('f', me, r, sizeof(r));
         rs_polls++;
         break;

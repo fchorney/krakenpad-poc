@@ -658,6 +658,19 @@ sensors from the user's second pad if needed. Logging plan in
   the 2026-10-23 note above (jacks lifted 10–30 ms) puts the fastest jacks
   at the edge of 10 ms; a merged jack would show as a missed note. Flashed to
   the first pad 2026-11-30 (build `A3B0B182`).
+  **First long session 2026-12-02** (~2 h, `docs/BRINGUP_LOG.md`): every
+  press paired, re-presses under 30 ms 0.7–0.8%, no measurable change from
+  6 ms in gaps under 10 ms (2.5 vs 2.3 per 1000 on the same kind of charts).
+  Missed notes felt on L were a held press (technique), the user.
+- **Next knob: release hysteresis** (press − release, 25 calibrated today).
+  Most remaining short gaps are dips 12–18 ms long during a held step; whether
+  a lower release would hold them depends on how deep they go, which INT edges
+  can't show. **Built 2026-12-02, not yet flashed:** the `'f'` reply carries
+  a dip floor (the lowest panel peak while pressed, measured at the full loop
+  rate, `docs/RS485_PROTOCOL.md`), the master prints every reply with `tr`,
+  and `tools/dip_report.py` reports how deep held steps sag and how deep the
+  dips before each quick re-press went. The cost to weigh: a lower release
+  lets a lighter resting foot hold a panel down (a held press). Not decided.
 - **Fixed for now** (`PRESS_DEBOUNCE_US`, `RELEASE_DEBOUNCE_US` in
   `firmware/panel/c/main.c`). **Meant to become a pad config field** (the
   user), not editable yet; adding it is a config version bump.

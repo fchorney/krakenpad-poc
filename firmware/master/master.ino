@@ -408,10 +408,11 @@ struct FrameParser {
 //
 // The window is sized per request from the reply it expects: 10us per byte at
 // 1 Mbps for the whole frame (5 bytes of framing + payload), plus a fixed
-// margin for the panel's turnaround. For 'f' (22 bytes since it carries the
-// tares, 2026-10-22; 14 before) that is 480us; 'h' (29 bytes) gets 550us.
+// margin for the panel's turnaround. For 'f' (24 bytes since it carries the
+// dip floor, 2026-12-02; 22 with the tares from 2026-10-22, 14 before) that is
+// 500us; 'h' (29 bytes) gets 550us.
 constexpr uint32_t REPLY_MARGIN_US = 260;
-constexpr uint8_t  REPLY_F_LEN = KP_F_LEN;    // 'f' payload: raw x4, tare x4, mask
+constexpr uint8_t  REPLY_F_LEN = KP_F_LEN;    // 'f' payload: raw x4, tare x4, mask, floor
 constexpr uint8_t  REPLY_W_LEN = KP_WACK_LEN;   // 'w' payload
 constexpr uint8_t  REPLY_M_LEN = 2;    // 'm' echoes an addressed 'M'
 constexpr uint8_t  REPLY_H_LEN = 32;   // 'h' payload (gameplay firmware, since 2026-11-15: + unique ID)
@@ -445,7 +446,9 @@ void waitBusQuiet() {
 uint16_t panel_fsr[NUM_PANELS][4] = {};
 uint16_t panel_tare[NUM_PANELS][4] = {};     // 0xFFFF: a panel too old to send one
 uint8_t  panel_pressed_mask[NUM_PANELS] = {};
+uint16_t panel_floor[NUM_PANELS] = {};       // the last 'f' dip floor; KP_F_FLOOR_NONE from older panels
 bool     stream_telemetry = false;
+bool     stream_replies = false;   // `tr`: print every 'f' reply as it arrives
 uint32_t stat_replies = 0, stat_crc_errs = 0, stat_polls_sent = 0, stat_frames_sent = 0;
 // Per-panel poll success, reset each heartbeat window. A globally elevated
 // CRC error rate can mean many things (noise, bad termination, a flaky
@@ -934,6 +937,21 @@ void printConfig() {
   }
 }
 
+// `tr`: one line per 'f' reply, built whole and written once, so a reply
+// costs one Serial.write (~40 bytes; nine panels at ~113 Hz each is ~40 KB/s).
+// The master's micros() is the PRESS/RELEASE lines' clock, so a dip lines up
+// with the INT edges around it.
+void printReply(uint8_t addr, uint32_t t_us, int pidx) {
+  char line[64];
+  int n = snprintf(line, sizeof(line), "f %u %lu %u %u %u %u %u ",
+                   addr, (unsigned long)t_us,
+                   panel_fsr[pidx][0], panel_fsr[pidx][1], panel_fsr[pidx][2],
+                   panel_fsr[pidx][3], panel_pressed_mask[pidx]);
+  if (panel_floor[pidx] == KP_F_FLOOR_NONE) n += snprintf(line + n, sizeof(line) - n, "-\r\n");
+  else n += snprintf(line + n, sizeof(line) - n, "%u\r\n", panel_floor[pidx]);
+  Serial.write(line, n);
+}
+
 // The master's receiver for panel replies. Passthrough reads the bus through
 // pt_bus instead, and leaves this one alone.
 FrameParser rx;
@@ -948,14 +966,18 @@ void parseRx() {
     uint8_t cmd = rx.cmd, addr = rx.addr, len = rx.len;
     const uint8_t *pay = rx.pay;
     int pidx = panelIndex(addr);
-    if (cmd == 'f' && (len == KP_F_LEN || len == KP_F_LEN_V1) && pidx >= 0) {
-      // Normalised to the current form: a panel from before config version 2
-      // sends no tares (9 bytes) and gets 0xFFFF for them.
-      uint8_t f[KP_F_LEN];
+    if (cmd == 'f' && (len == KP_F_LEN || len == KP_F_LEN_V2 || len == KP_F_LEN_V1) && pidx >= 0) {
+      // Normalised to the 17-byte form the USB stream carries: a panel from
+      // before config version 2 sends no tares (9 bytes) and gets 0xFFFF for
+      // them. The dip floor (19 bytes, since 2026-12-02) is kept apart, and
+      // is KP_F_FLOOR_NONE from a panel that doesn't send it.
+      uint32_t t_us = micros();
+      uint8_t f[KP_F_LEN_V2];
       memcpy(f, pay, 8);
-      if (len == KP_F_LEN) memcpy(f + KP_F_TARE, pay + KP_F_TARE, 8);
-      else                 memset(f + KP_F_TARE, 0xFF, 8);
-      f[KP_F_MASK] = pay[len - 1];
+      if (len == KP_F_LEN_V1) memset(f + KP_F_TARE, 0xFF, 8);
+      else                    memcpy(f + KP_F_TARE, pay + KP_F_TARE, 8);
+      f[KP_F_MASK] = pay[len == KP_F_LEN_V1 ? 8 : KP_F_MASK];
+      panel_floor[pidx] = len == KP_F_LEN ? kp_get_u16(pay + KP_F_FLOOR) : KP_F_FLOOR_NONE;
       for (int i = 0; i < 4; i++) {
         panel_fsr[pidx][i]  = kp_get_u16(f + 2 * i);
         panel_tare[pidx][i] = kp_get_u16(f + KP_F_TARE + 2 * i);
@@ -966,7 +988,8 @@ void parseRx() {
       poll_ok_total[pidx]++;
       last_reply_ms[pidx] = millis();
       panelSeen(pidx, f[KP_F_MASK] & KP_F_NOT_CONFIGURED);
-      vndStreamRecord(addr, micros(), f);
+      vndStreamRecord(addr, t_us, f);
+      if (stream_replies) printReply(addr, t_us, pidx);
     } else if (cmd == 'h' && (len == REPLY_H_LEN || len == REPLY_H_LEN_24 || len == REPLY_H_LEN_OLD)) {
       if (pidx >= 0) storeStatusReply(pidx, pay, len);
       if (status_verbose) printStatusReply(addr, pay, len);
@@ -1507,7 +1530,7 @@ constexpr uint8_t  ERR_UNKNOWN = 1, ERR_LENGTH = 2, ERR_BUSY = 3, ERR_UNSUPPORTE
 constexpr uint8_t  EVT_PRESENCE = 0x81, EVT_CONFIG_RESULT = 0x82, EVT_CONFIG_RESET = 0x83,
                    EVT_BUS_FRAME = 0x84;
 constexpr uint8_t  STREAM_FSR = 0xC2;   // 0xC1 (raw only, 14-byte records) until protocol 3
-constexpr uint8_t  STREAM_RECORD = 5 + KP_F_LEN;   // panel u8, master us u32, then the 'f' payload (17)
+constexpr uint8_t  STREAM_RECORD = 5 + KP_F_LEN_V2;   // panel u8, master us u32, then the 'f' payload (17; no floor yet)
 constexpr uint8_t  STREAM_MAX_RECORDS = (VND_PAYLOAD - 1) / STREAM_RECORD;   // 2
 
 constexpr uint32_t REBOOT_MAGIC = 0x544F4F42;      // "BOOT" as little-endian bytes
@@ -1613,7 +1636,7 @@ void vndStreamRecord(uint8_t addr, uint32_t t_us, const uint8_t *f) {
   uint8_t *r = vnd_stream_msg + 1 + vnd_stream_n * STREAM_RECORD;
   r[0] = addr;
   putU32(r + 1, t_us);
-  memcpy(r + 5, f, REPLY_F_LEN);
+  memcpy(r + 5, f, KP_F_LEN_V2);
   vnd_stream_n++;
   vndStreamFlush();
 }
@@ -1958,6 +1981,7 @@ void printHelp() {
     "  j                          USB: pad input and vendor interface counters\r\n"
     "  usbpoll [s]                time the host's joystick polls for s s (default 2)\r\n"
     "  t                          toggle telemetry stream\r\n"
+    "  tr                         toggle printing every 'f' reply (raw, mask, dip floor)\r\n"
     "  H                          status of every panel (build, uptime, reset, errors)\r\n"
     "  z                          zero bus counters, master and all panels; USB report wait\r\n"
     "  m <mode> [secs]            panel LEDs: 0 normal, 1 ID, 2 sensor test\r\n"
@@ -2080,6 +2104,11 @@ void handleCommand(const char *s) {
     Serial.print(poll_interval_ms);
     Serial.print(" ms");
     Serial.println(poll_interval_ms == POLL_INTERVAL_MS ? " (the default)" : " (until reboot)");
+  } else if (strcmp(s, "tr") == 0) {
+    stream_replies = !stream_replies;
+    Serial.print("# every-reply print ");
+    Serial.print(stream_replies ? "ON" : "OFF");
+    Serial.println(": f <panel> <master us> <raw x4> <mask> <dip floor, raw above tare; - = INT released>");
   } else if (strcmp(s, "t") == 0 || strcmp(s, "T") == 0) {
     stream_telemetry = !stream_telemetry;
     Serial.print("# telemetry stream ");
