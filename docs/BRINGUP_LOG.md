@@ -3437,3 +3437,27 @@ arrow check at 09:16: U, L, C, R, D one each, all on the right panels).
   can: L paired all session and its short gaps are in proportion to its
   presses. A merged fast jack can't be counted from INT alone (it reads as one
   long press).
+
+### 2026-12-02 — first pad: dip floor flashed (master and panels)
+
+Public `ae290f4`. Master #2 flashed first (its console showed the old panels
+still answering 9/9 with `-` floors), then the panels over the bus: all nine
+from `6D1AA79A` to **`54B84ECE`** (48,340 B, build **`E966066A`**), staged,
+CRC-verified, installed. Files under `~/krakenpad-logs/` dated 2026-12-02
+(`update.out`, `status-after.txt`, `presscheck.log`).
+
+- **After:** 9/9 answering, 0 CRC errors, configs matching (930 / 905),
+  termination on DR. **Replies 110–111 Hz per panel** (113.5 before): the
+  2 bytes longer reply, as expected.
+- **Press check with `tr`** (the user: holds of a second or two on all five,
+  rocking the weight; 37 presses): every panel's floor `-` at rest, numbers
+  while pressed. `tools/dip_report.py`, calibrated units:
+  - **Held through** (no release within the debounce around it): the lowest
+    floors were **920–942**. No held step sagged below 905.
+  - **Around a release:** the lowest floor seen before INT let go was often
+    still **780–900** (R lowest 833, U 812), deeper on C (257) and L (426).
+    The foot comes off over more than the 10 ms debounce, so INT releases
+    while the step is still part-loaded.
+  - A bench check, not play: play's mid-step dips are what the hysteresis
+    question is about, and they need a session log with `tr` on.
+- Not measured: core 0's loop rate (no counter).

@@ -65,6 +65,7 @@ def main():
     ap.add_argument("--panels", default="1,3,4,5,7")
     ap.add_argument("--gap", type=float, default=30.0, help="re-press within this many ms (default 30)")
     ap.add_argument("--before", type=float, default=15.0, help="look this many ms before the release (default 15)")
+    ap.add_argument("--release-ms", type=float, default=10.0, help="the panels' release debounce (default 10)")
     ap.add_argument("--from", dest="t0", type=float)
     ap.add_argument("--to", dest="t1", type=float)
     a = ap.parse_args()
@@ -110,12 +111,21 @@ def main():
         rs, es = replies[p], edges[p]
         if not rs:
             continue
-        held = [fl for _, fl in rs if fl is not None]
-        print(f"{NAMES[p]} (panel {p}): {len(rs)} replies, {len(held)} while pressed, "
+        # A reply near a release saw the step on its way out (INT stays on for
+        # the release debounce after the drop), not a dip the step held
+        # through: split those off.
+        rel_t = [t for t, d in es if not d]
+        def near_release(t):
+            i = bisect.bisect_left(rel_t, t - a.release_ms * 1000)
+            return i < len(rel_t) and rel_t[i] <= t + 2 * a.release_ms * 1000
+        held = [fl for t, fl in rs if fl is not None and not near_release(t)]
+        outgoing = [fl for t, fl in rs if fl is not None and near_release(t)]
+        print(f"{NAMES[p]} (panel {p}): {len(rs)} replies, {len(held) + len(outgoing)} while pressed, "
               f"{sum(1 for _, d in es if d)} presses")
-        if held:
-            line = "  ".join(f"<{lv} {sum(f < lv for f in held)}" for lv in LEVELS)
-            print(f"  replies while pressed with a floor  {line}")
+        for label, vals in (("held through (no release near)", held), ("around a release", outgoing)):
+            if vals:
+                line = "  ".join(f"<{lv} {sum(f < lv for f in vals)}" for lv in LEVELS)
+                print(f"  {label:31} {len(vals):5}  {line}  lowest {min(vals):.0f}")
 
         # Re-presses: release then press within --gap ms.
         bottoms = []
