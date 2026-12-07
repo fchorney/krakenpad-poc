@@ -3461,3 +3461,34 @@ CRC-verified, installed. Files under `~/krakenpad-logs/` dated 2026-12-02
   - A bench check, not play: play's mid-step dips are what the hysteresis
     question is about, and they need a session log with `tr` on.
 - Not measured: core 0's loop rate (no counter).
+
+### 2026-12-07 — first pad: second long session on the 10 ms release
+
+Master #2 and the panels as flashed 2026-12-02 (the log has no build line;
+nothing was flashed since). The master's debug UART logged 08:27–10:57; files
+under `~/krakenpad-logs/` on the MacBook, dated 2026-12-07 (`uart.log`, the
+parse and count scripts beside it). **`tr` was not on**, so there are no
+`f` lines and `tools/dip_report.py` has nothing to read: the play session
+with dip floors is still to do.
+
+- **Bus:** 11.49 M poll replies, 1 missed, 0 CRC errors, 9/9 configs
+  matching all session. No dropped debug-UART bytes.
+- **Charts using all five** (26 songs, 33 min, the only part played on this
+  pad): 6,133 presses, every one paired with a release. Gaps between a
+  release and the next press on the same arrow under 10 ms **27 (4.4 per
+  1000)**, under 30 ms **89 (1.5%)**; shortest gap 2.3 ms; holds p10 /
+  median / p90 90 / 220 / 451 ms (shorter than 2026-12-02's 120 / 279 /
+  582: faster charts); shortest hold 10.8 ms. L took the most steps (2,332)
+  and has 12 of the 27. On 2026-12-02, same kind of chart: 11 (2.5 per 1000)
+  and 0.8%.
+- **Kind of short gap** (27 under 10 ms): 17 after a hold of 40 ms or more
+  (a dip during a step), 10 after a contact under 40 ms (a landing bounce).
+- **Same arrow pressed again within 70 ms:** 35, 5.7 per 1000 (3.2 on
+  2026-12-02).
+- **Felt:** "pretty good today", nothing odd noticed (the user). So the
+  higher counts did not show up as anything the player could feel; faster
+  charts give more chances for both kinds of short gap. Whether they are
+  shallow dips (hysteresis would hold them) or real lifts still needs `tr`.
+- **Presses outside play:** 44 over the hour of charts on another pad,
+  mostly L. The user walks around the pads between songs and steps on this
+  pad's L: real presses, not noise.
