@@ -3492,3 +3492,29 @@ with dip floors is still to do.
 - **Presses outside play:** 44 over the hour of charts on another pad,
   mostly L. The user walks around the pads between songs and steps on this
   pad's L: real presses, not noise.
+
+### 2026-12-08 — first pad: master on a Linux host; HID heartbeat fixed
+
+The pad's USB moved to a Linux (Arch) PC for play. The tools ran there
+unchanged in a venv with PyPI `hid` (`docs/DEV_NOTES.md`); hid_monitor,
+`pad_cmd.py stream` and a console reader logged three short test sessions
+with 0 sequence gaps, 0 CRC errors and 109.9 Hz telemetry per panel. Master
+#2 can be flashed from there with `teensy_loader_cli` (`pad_cmd.py bootloader
+--yes`, then `--mcu=TEENSY40 -w`).
+
+- **Idle joystick reports came every 11 ms, not 10** (~91/s; 100/s on some
+  earlier runs). Not `tr`: 11.00 ms median with it off and on, jitter under
+  0.2 ms. Cause: the 1 ms HID timer compared `micros()` with a stamp taken a
+  few µs into the tick that sent the last report, so on the 10th tick the
+  elapsed time was just under 10,000 µs and the heartbeat went on the 11th.
+  Whether it landed on tick 10 or 11 depended on that jitter, which is why
+  earlier runs read 100/s. Presses were never delayed: the INT ISR sends at
+  once.
+- **Fix, public `dd801aa`:** count timer ticks since the last report (10 =
+  10 ms). Master #2 flashed (build `45B4842C`); 9/9 answering, termination on
+  DR. **Measured:** 1,001 reports in 10 s, intervals 9.89–10.16 ms, median
+  10.00, with `tr` off and on.
+- **Bench-method note:** a reader that opens the joystick and then waits
+  before counting gets up to 64 reports Linux buffered in the meantime (read
+  as 104/s over 15 s). Count from the first report's arrival, or read
+  intervals.

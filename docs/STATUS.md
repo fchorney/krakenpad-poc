@@ -1,6 +1,6 @@
 # Project status
 
-**Last updated 2026-12-07.** This is the one page for "where is the project right
+**Last updated 2026-12-08.** This is the one page for "where is the project right
 now". Update it alongside any change that moves it (rules in `CLAUDE.md`).
 Detail lives in the docs it links.
 
@@ -133,7 +133,7 @@ DeadSync integration (the user, 2026-10-23): `docs/TIMESTAMPED_INPUT.md`.
   2026-11-26** (build `49F67CE5`); tap test done. ~~Now `C4A28242` (current tree, 2026-11-30).~~
   **Release raised to 10 ms 2026-11-30** (the user; the 6 ms re-presses piled
   up at dips of 6–8 ms: `docs/PANEL_CONFIG.md` → "Press debounce"); first pad
-  on build `A3B0B182`. ~~First play the same day (~22 min): nothing seemed off (the user); a real session is next.~~ **First long session 2026-12-02 (~2 h): clean**, 0 CRC, every press paired, re-presses under 30 ms 0.7–0.8%; no measurable change from 6 ms in gaps under 10 ms (`docs/BRINGUP_LOG.md`). **Dip-floor telemetry built and flashed 2026-12-02** (master #2, panels `54B84ECE`; press check passed, `docs/BRINGUP_LOG.md`; next: a play session with `tr` on. **Second long session 2026-12-07** (33 min of five-arrow charts on this pad): clean, 0 CRC, every press paired, felt "pretty good"; re-presses under 10 ms 4.4 per 1000, under 30 ms 1.5%, on faster charts than 12-02; `tr` was not on, so the dip-floor session is still to do) (`'f'` 17 → 19 bytes, master `tr`, `tools/dip_report.py`; `docs/PANEL_CONFIG.md` → "Press debounce"): to size the release hysteresis. Flash the master before the panels: an older master ignores the 19-byte reply. Replies 110–111 Hz per panel (was 113.5); core 0 loop rate not instrumented.
+  on build `A3B0B182`. ~~First play the same day (~22 min): nothing seemed off (the user); a real session is next.~~ **First long session 2026-12-02 (~2 h): clean**, 0 CRC, every press paired, re-presses under 30 ms 0.7–0.8%; no measurable change from 6 ms in gaps under 10 ms (`docs/BRINGUP_LOG.md`). **Dip-floor telemetry built and flashed 2026-12-02** (master #2, panels `54B84ECE`; press check passed, `docs/BRINGUP_LOG.md`; next: a play session with `tr` on. **Second long session 2026-12-07** (33 min of five-arrow charts on this pad): clean, 0 CRC, every press paired, felt "pretty good"; re-presses under 10 ms 4.4 per 1000, under 30 ms 1.5%, on faster charts than 12-02; `tr` was not on, so the dip-floor session is still to do) (`'f'` 17 → 19 bytes, master `tr`, `tools/dip_report.py`; `docs/PANEL_CONFIG.md` → "Press debounce"): to size the release hysteresis. Flash the master before the panels: an older master ignores the 19-byte reply. Replies 110–111 Hz per panel (was 113.5); core 0 loop rate not instrumented. **2026-12-08:** the pad's USB is on a Linux PC for play (tools unchanged, `docs/DEV_NOTES.md`); master #2 on public `dd801aa`, which fixes the idle HID heartbeat (it came every 11 ms, now 10; `docs/BRINGUP_LOG.md`).
 - **DeadSync shows the joystick report's sequence number as an axis**
   (confirmed by the user 2026-10-22, DeadSync stable on the Mac mini): every
   press and release on any panel shows `Gamepad 0: RawAxis [0xFF000001]
