@@ -170,6 +170,15 @@ to `(footprint …)` when adding to a project library. Preview headless with
   even with `brew install hidapi` done. Run the tools with
   `DYLD_LIBRARY_PATH=/usr/local/lib` (`/opt/homebrew/lib` on Apple silicon),
   or use a Python that isn't Apple's (pyenv, Homebrew).
+- **On Linux the tools need PyPI's `hid`, not the distro's `hidapi` binding**
+  (found 2026-12-08, Arch Linux, Python 3.14): Arch's `python-hidapi` is the
+  Cython `hidapi` package, which also imports as `hid` but has `hid.device()`
+  and no `hid.Device`. Make a plain venv (no `--system-site-packages`) and
+  `pip install hid pyserial`; the system `hidapi` package supplies
+  `libhidapi-hidraw.so`. With that, `pad_cmd.py`, `hid_monitor.py` and the
+  stream ran unchanged. On Linux the master shows up as two hidraw nodes
+  (vendor `0xff00`, joystick `0x01/0x04`) plus a `ttyACM` console, and the
+  user needs read/write access to them through a udev rule.
 
 ## Rust (host software)
 
