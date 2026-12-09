@@ -3518,3 +3518,102 @@ with 0 sequence gaps, 0 CRC errors and 109.9 Hz telemetry per panel. Master
   before counting gets up to 64 reports Linux buffered in the meantime (read
   as 104/s over 15 s). Count from the first report's arrival, or read
   intervals.
+
+### 2026-12-09 — first pad: dip-floor session (DeadSync, `tr` on)
+
+Master #2 (build `45B4842C`) and the panels as flashed 2026-12-02, KrakenPad
+identity, centre panel's channels disabled in RAM for the session (not saved).
+DeadSync singles on the Linux PC, 09:21–11:44: the debug UART with `tr` on (every
+`'f'` reply) on the MacBook, and hid_monitor, `pad_cmd.py stream --csv` and a
+USB console reader on the PC. Files under `~/krakenpad-logs/`, dated
+2026-12-09; analysis scripts were in the session scratchpad and not kept.
+The PC was switched off before the loggers were stopped: its files run to
+11:44:08 and are intact; the UART capture ran to the stop.
+
+- **Bus and USB:** 8.61 M `'f'` replies, 0 CRC errors, 9/9 configs matching.
+  33,835 INT presses in the UART log, 33,832 in the USB console log (the 3
+  came after the PC went off). 0 joystick sequence gaps, 0 debug-UART bytes
+  dropped, no logger port losses.
+- **Presses:** U 6,240, L 10,329, R 9,588, D 7,678.
+- **Dip floors (`tools/dip_report.py`, U/L/R/D):** held steps that sag below
+  905 and come back without releasing: 590 replies in 1.05 M held. Of the
+  568 re-presses within 30 ms, 405 (71%) bottomed between 850 and 905, so a
+  release threshold around 850 would have held them; 163 went below 850.
+  This does **not** say every such re-press was a bounce: some are footswitches
+  (below).
+- **Felt (the user):** overall good. Two complaints, both about
+  footswitches (the same arrow hit by alternating feet):
+  - **~10:30, U:** a song played a few times; footswitches judged Excellent
+    or Great instead of Fantastic, "felt off".
+  - **11:36–11:38, D:** a song with many consecutive down footswitches;
+    many seemed missed.
+- **D footswitches merged by the release debounce (measured).** The two feet
+  load different sensors on D (one foot channels 3 + 2, the other 1 + 2). In
+  5 presses during the 11:36–11:39 song (8 on D all session, 11 across all
+  panels) every channel fell below the release level and a different channel
+  took the load less than 10 ms later, so INT never released and two notes
+  became one press (e.g. 11:37:41.074, masks `0010>0110>0010>0000>1000>1100>1000`,
+  held 212 ms). Footswitches that did register on D had INT off as short as
+  3–6 ms, i.e. ~11–14 ms below the release level: at the edge of the 10 ms
+  debounce. A second kind can't be fixed by any debounce: the shared channel 2
+  stays loaded through the change of feet (e.g. 11:37:25.571,
+  `0110>0100>1100>1000`), so there is no gap at all.
+- **U footswitches register late (inferred, 9.5 ms snapshot resolution).**
+  Time from the main sensor first passing 1000 raw (out of a trough under
+  500) to the INT press: U footswitches (period under 250 ms, a different
+  main sensor) median 5.0 / p75 11.5 / p90 25.3 ms, n 63; U's other presses
+  3.5 / 5.6 / 8.2 ms. So about a quarter of U footswitches press 6–17 ms
+  later than a normal step's rise. D footswitches are not slow (2.2 / 3.4 /
+  5.1 ms). Consistent with a weight transfer that reaches the 930 press
+  threshold slowly; not confirmed against the game's judgments.
+- **Re-press rule, simulated offline on this log (2026-12-09).** The user's
+  idea: press, release, and a re-press for when some channels clearly let
+  go and another group presses before the panel fully releases. Planned
+  as firmware constants first, a config field later if it works, with a
+  1 ms forced release on INT (the user). A simulator of the panel logic on
+  the `f` snapshots (per-channel hysteresis, panel OR, 10 ms release
+  debounce) reproduced 99.4–99.5% of the real INT presses, so it is good
+  enough for counting; it can't see dips shorter than the ~9.5 ms between
+  snapshots.
+  - **What a D footswitch looks like:** the outgoing foot's channel has only
+    fallen to ~830–900 (just under release) when the other foot lands, then
+    decays over ~100 ms. The arriving channel jumps from ~0 to 950–990 in one
+    snapshot. A first version that wanted the old channel below 500 caught
+    none of the known merges.
+  - **Rule that works here:** *lifted* = a channel carrying the press fell
+    below release; *arrival* = a channel not carrying it reaches the re-press
+    level having been below 300 within the last 20 ms (a fast rise from
+    rest); at least 40 ms since the press started. Arrival + lifted = forced
+    release and press. Slow arrivals just join the press.
+  - **Results** (presses / re-presses): re-press level 930: U 2, L 18, R 6,
+    D 22. **Re-press level 960** (above the press threshold): **U 0, L 5, R 2,
+    D 20, and all 8 D merges found in the log are split**, 11 of them in
+    the 11:36–11:39 song. Arrivals rise so fast that 960 instead of 930 costs
+    well under a millisecond; it mostly filters partial loads. Without the
+    40 ms minimum R had 49 re-presses within 25 ms of the press starting
+    (sensors loading one after another during a landing).
+  - **Probably false, of those 27:** three came 0.4–1.9 s into a long press
+    (two on R with 5–18 s of nothing before: standing between songs; one D
+    hold), and two L re-presses 54–56 ms into a press are ambiguous. The D
+    ones sit 90–136 ms into the press inside footswitch streams, with the
+    next press about one period later.
+  - **Release closer to press** (920, 929): the simulator can't size this.
+    The dips a higher release would expose are mostly shorter than the
+    snapshot spacing. It shows +0.5% presses at 929 as a lower bound. Needs
+    a firmware run.
+- **Decided the same day (the user):** U press **890** (the others stay 930;
+  up is the hardest arrow to hit, and a more sensitive up is common
+  practice); implement the re-press rule in the panel firmware with
+  **no upper time limit** (a footswitch can follow a hold); try a release of
+  **925** (one SMX unit under 930: SMX runs 0–250, ours 0–1000). The rule is
+  built (`REPRESS_*` in `firmware/panel/c/main.c`, re-press level 960), not
+  flashed.
+- **Flashed 2026-12-09 afternoon** over the bus from the Linux PC
+  (`panel_update.py`, master #2): all nine from `54B84ECE` to the re-press
+  build, image 49,036 B, CRC-32 `86669EA1`, build tag **`A6BB2D3F`**; 9/9
+  answering, 100% polls, 0 CRC, configs match, termination on DR. Rollback
+  image (the committed tree before this change, `3c84b4d`) kept on the PC
+  in `~/krakenpad-logs/panel-images/`. Not yet checked with feet.
+- **Bench-method note:** after the PC rebooted, the master's `ttyACM`
+  number changed (now `ttyACM0`), with another USB serial device on the
+  same PC. Find the master by USB serial, never by number.

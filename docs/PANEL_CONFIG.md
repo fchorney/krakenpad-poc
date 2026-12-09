@@ -671,6 +671,25 @@ sensors from the user's second pad if needed. Logging plan in
   and `tools/dip_report.py` reports how deep held steps sag and how deep the
   dips before each quick re-press went. The cost to weigh: a lower release
   lets a lighter resting foot hold a panel down (a held press). Not decided.
+- **Footswitch re-press (DECIDED 2026-12-09, the user; built and flashed to
+  the first pad the same day, panels `A6BB2D3F`).** The panel-level OR merges a footswitch (the other foot on the
+  same arrow) when the second foot lands before every channel has been under
+  release for the debounce: on 2026-12-09 that merged notes on D (the user
+  felt misses). Rule, at core 0's full rate: a channel not carrying the press
+  *arrives* (reaches the re-press level, having been under 300 within the last
+  20 ms) while a channel that was carrying it has *lifted* (under its release
+  threshold), at least 40 ms after the press started → INT released for 1 ms,
+  then pressed again. Slow rises join the press. **Re-press level 960, above
+  the 930 press threshold, on purpose:** arrivals rise from ~0 to ~990 in under
+  10 ms, so it costs well under a millisecond and filters partial loads (the
+  offline simulation: `docs/BRINGUP_LOG.md` → 2026-12-09). **No upper time
+  limit**, because a footswitch can follow a hold (the user). Firmware
+  constants (`REPRESS_*` in `firmware/panel/c/main.c`) until it is proven; then
+  a config field.
+- **Release closer to press, to try (the user, 2026-12-09):** SMX thresholds
+  run 0–250 and its release is one unit below press (the user's
+  understanding); one SMX unit is 4 of ours, so press 930 / release 925. A
+  config setting (`S` on the master), no build.
 - **Fixed for now** (`PRESS_DEBOUNCE_US`, `RELEASE_DEBOUNCE_US` in
   `firmware/panel/c/main.c`). **Meant to become a pad config field** (the
   user), not editable yet; adding it is a config version bump.
