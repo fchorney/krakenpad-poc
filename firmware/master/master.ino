@@ -130,7 +130,12 @@ inline void pushEdge(uint8_t panel, uint8_t pin) {
 // corrects the mask if a line ever disagrees with it for two ticks. All three
 // paths run at one NVIC priority so none preempts another.
 constexpr uint32_t INT_QUALIFY_NS   = 10000;   // edge must still hold 10 us later
-constexpr uint32_t HID_HEARTBEAT_US = 10000;
+constexpr uint32_t HID_TICK_US      = 1000;
+// The heartbeat counts timer ticks since the last report, not micros(): the
+// report time is stamped a few us into a tick, so a ">= 10000 us" check failed
+// on the 10th tick and fired on the 11th (11 ms, 91 reports/s idle; measured
+// 2026-12-08, docs/BRINGUP_LOG.md).
+constexpr uint32_t HID_HEARTBEAT_TICKS = 10;   // 10 ms at HID_TICK_US
 constexpr uint8_t  HID_IRQ_PRIORITY = 128;     // Teensy default for GPIO and USB
 
 extern "C" volatile uint8_t usb_configuration;   // core usb.c; not in a header for this type
@@ -140,7 +145,7 @@ IntervalTimer hidTimer;
 volatile uint16_t hid_mask = 0;        // qualified press state
 volatile uint16_t hid_sent = 0xFFFF;   // never a real mask: forces the first report
 volatile uint8_t  hid_seq = 0;
-volatile uint32_t hid_last_us = 0;
+volatile uint32_t hid_idle_ticks = 0;   // timer ticks since the last report went out
 volatile bool     hid_hold = false;    // 'I' self-test pulses are not presses
 volatile uint32_t hid_reports = 0, hid_busy = 0, hid_glitches = 0, hid_resyncs = 0;
 
@@ -262,7 +267,7 @@ void hidSend() {
   if (usb_joystick_try_send(report) == 0) {
     hid_seq = seq;
     hid_sent = m;
-    hid_last_us = micros();
+    hid_idle_ticks = 0;
     hid_reports++;
   } else {
     hid_busy++;
@@ -292,14 +297,14 @@ void hidTick() {
     if (fix) { hid_mask ^= fix; hid_resyncs++; }
   }
   if (usbpoll_state != UP_OFF) usbpollTick();
-  if (hid_mask != hid_sent || (micros() - hid_last_us) >= HID_HEARTBEAT_US) hidSend();
+  if (hid_mask != hid_sent || ++hid_idle_ticks >= HID_HEARTBEAT_TICKS) hidSend();
 }
 
 void hidBegin() {
   usb_wait.clear();
   usb_gap.clear();
   hidTimer.priority(HID_IRQ_PRIORITY);
-  hidTimer.begin(hidTick, 1000);
+  hidTimer.begin(hidTick, HID_TICK_US);
 }
 
 void hidReport() {
