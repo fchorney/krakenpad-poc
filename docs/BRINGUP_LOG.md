@@ -3617,3 +3617,60 @@ The PC was switched off before the loggers were stopped: its files run to
 - **Bench-method note:** after the PC rebooted, the master's `ttyACM`
   number changed (now `ttyACM0`), with another USB serial device on the
   same PC. Find the master by USB serial, never by number.
+
+### 2026-12-14 — first pad: footswitch session, re-press rule and the 925 release (DeadSync, `tr` on)
+
+DeadSync, KrakenPad identity, master #2 build `45B4842C`, panels `A6BB2D3F`, the
+centre panel off, `tr` on. 09:33–12:17 (2 h 44 min), logs in
+`~/krakenpad-logs/2026-12-14-footswitch/`. The first `start` failed at the
+`j` baseline (no reply, as on 2026-12-09); the rerun passed. Both variants were
+RAM only (`S`) during the session; see the last bullet for what was saved after.
+
+- **Variant 905** (930/905, U 890/865) 09:33–11:31:42, then **variant 925**
+  (930/925, U 890/885) 11:31:42–12:17.
+- **Clean:** 0 CRC all session, 9/9 configs matching (the log shows "UNSAVED
+  edits", as intended), 0 HID sequence gaps, stream reader backlog peak 7 (0
+  times at 30 or more), no dropped records. Every press paired with a release.
+  No hold under 10 ms on any arrow.
+- **The 1 ms re-press fired** (the user: footswitches on D "seemed good", and
+  DeadSync's judgements "seemed fine"). Each is a RELEASE then a PRESS 0.97–0.996 ms
+  apart, and the host saw both as separate reports (seq 131 then 132, 1 ms apart).
+  Counts of such pairs:
+
+  | | 905 (117 min) | 925 (46 min) |
+  |---|---|---|
+  | D | 15 | 19 |
+  | L | 20 | 5 |
+  | R | 6 | 2 |
+  | U | 3 | 2 |
+
+  The D pairs in 905 were one stretch, ~09:36:57–09:37:20 (the first song).
+- **Re-presses that are not 1 ms pairs** (L, R, U, D combined): under 10 ms
+  **5.6 per 1000 presses on 905 vs 8.7 on 925**; 10–30 ms **13.5 vs 19.6**.
+  Presses: 26,144 on 905 and 9,682 on 925. **Not a controlled
+  comparison:** different songs and lengths, no stock pad alongside, and
+  the same-arrow count includes real fast steps. Note that 925 leaves a gap
+  of 5 calibrated units (~20 raw), so more dips re-pressing was expected.
+- **The user: the 925 variant "felt really good"**; whether to keep it is to be
+  decided from these numbers. Not decided.
+- One sample at the switch (11:31:42) showed 6 panels in the stream while the
+  nine `'W'` pushes went out, then 9 again. Not investigated.
+- Bench-method note: moving a session's log folder while the capture runs leaves
+  the capture writing to the moved folder.
+- **DECIDED 2026-12-14 (the user): 925 is the default, saved on the master.**
+  After the session `pad_cmd.py flags 4 c 1 1` for c=0..3 re-enabled the centre
+  panel (which the session had disabled in RAM) and the last call saved: the
+  master's saved config is now **U 890/885, every other panel 930/925, all
+  channels enabled**; every panel matches, 9/9 answering, 0 CRC. The firmware default (`KP_DEFAULT`, what
+  `reset config` restores) is still 930/905. Rollback: `pad_cmd.py set <panel> 930 905`
+  per panel (U 890 865 to return to the 12-09 settings), which saves.
+- **DECIDED 2026-12-14, later (the user): U a little more sensitive, 870 press /
+  865 release** (same 5-unit gap), saved with `pad_cmd.py set 1 870 865`; read back,
+  9/9 matching, 0 CRC. The saved config is now **U 870/865, every other panel
+  930/925, all channels enabled** (centre on by default; the user: it is disabled in
+  RAM only while playing DeadSync). Not yet played at 870. Rollback to the 12-09 U:
+  `set 1 890 865`.
+- **Direction (the user, 2026-12-14):** back to the config program soon, then the
+  DeadSync integration, so DeadSync can drive the pad config itself rather than
+  our session scripts (`docs/HOST_SOFTWARE.md`).
+
