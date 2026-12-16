@@ -313,7 +313,8 @@ reset", unsaved console edits and bus passthrough. An event log sits below.
   card says "Saving…" until the write lands, about a second after the last
   change, and the app flushes a pending one when it closes. Unpopulated
   sensors are drawn empty and skipped by every edit. Not built: ~~editing
-  `populated`/`enabled`~~ (built 2026-12-16, below), config files. ~~Inner/outer sensor shortcuts~~ (not
+  `populated`/`enabled`~~ (built 2026-12-16, below), ~~config files~~ (built
+  2026-12-16, below). ~~Inner/outer sensor shortcuts~~ (not
   needed, saved groups cover it: 2026-12-16).
   - **Open question:** at the default 905/930 on a 0–1000 scale, both lines
     and both slider handles sit within the top 10%, almost on top of each
@@ -340,8 +341,11 @@ below:
   on a PC by the earlier build are not carried over.
 - **DECIDED 2026-12-16: only the All slider moves its sensors together**,
   keeping their differences; a move stops for the whole set when one sensor
-  reaches a limit. On All, a threshold moved into its partner carries it along
-  at the gap that sensor had. Every other slider sets its sensors to the
+  reaches a limit. ~~On All, a threshold moved into its partner carries it along
+  at the gap that sensor had.~~ **Changed the same day** (the user): no slider,
+  All included, moves the other threshold, because carrying it along made the
+  gap impossible to narrow. So All's release stops when the **narrowest** gap
+  among its sensors reaches 1, and likewise press. Every other slider sets its sensors to the
   dragged value and **never moves the other threshold**: each sensor stops one
   short of it (~~carried along at the gap~~, felt unintuitive). Typing a value
   sets them all, pushing the partner just past it if it is in the way.
@@ -349,7 +353,7 @@ below:
   don't go where they're dragged felt confusing.
 - **A View slider**, with a number box at each end, sets the part of 0–1000
   that every bar and slider shows, live. Fitted when a pad connects: lowest
-  release − 50 to highest press + 50 (~~150~~, too wide). Its ends stop at the outermost
+  release − 25 to highest press + 25 (~~150~~, ~~50~~, too wide). Its ends stop at the outermost
   thresholds, and it widens if an edit takes one past an end. **An "Auto"
   checkbox** (on by default, remembered on the PC) keeps the view at that fit,
   narrowing as well as widening, after each drag ends; the view's own controls
@@ -359,7 +363,7 @@ below:
 - **Layout, built 2026-12-16:** selectors and group creator above the
   sliders; the Selection row is always there, so nothing jumps; only the group
   rows scroll; panels shrink with the window's height. Window 1200 × 860,
-  minimum 1000 × 700.
+  minimum 1050 × 700 (~~1000~~, widened for the value boxes).
   The user is happy with it (2026-12-16). **Resizing, horizontal especially,
   is left for the end**, once the layout has stopped changing.
 
@@ -385,20 +389,49 @@ beside its name. Thresholds are kept through both. Checked in the simulator
 only. Not built: the "reads like an empty socket" mismatch warning
 (`docs/PANEL_CONFIG.md`).
 
-**Presets (asked for by the user, 2026-12-16; not built):** built-in ones
-such as low, medium and high, plus presets users make.
+**Presets and config files, built 2026-12-16** (checked in tests and the
+simulator only, **not on the pad**). A row on the Sensors page: **Low / Medium /
+High**, **Mine** (the user's own: apply, export, delete), Save as preset, Save
+file, Load file, Undo.
 - **DECIDED 2026-12-16: a preset holds a press/release pair per group**, not
   per sensor.
 - **DECIDED 2026-12-16: sensor On / Off is not part of a preset.**
 - **DECIDED 2026-12-16: presets are stored only on the computer**, not on the
   master (whose EEPROM has about 170 bytes free anyway). The whole config can
   be exported, and single presets can be exported and imported, to share them.
+- **DECIDED 2026-12-16: where groups overlap, the smaller group wins.** A preset
+  is applied from the group with the most sensors to the one with the fewest.
+  Groups of equal size apply in list order.
+- **DECIDED 2026-12-16: the built-in levels are placeholders** until they have
+  been played: Low 950/925, Medium 930/905 (the firmware default), High
+  890/865 (press/release, every sensor).
+- **Save as preset** takes the values from the pad being edited, for the groups
+  ticked, and says how many sensors the result would differ by. A preset keeps
+  each group's sensors, not just its name, so it applies to a pad that doesn't
+  have that group. Applying one skips unpopulated sensors.
 
-Open:
-- What the built-in levels' values are. None chosen; they need play on the pad.
-- Which groups a preset names, and what happens where they overlap (All holds
-  every sensor, and custom groups may overlap anything), so applying one needs
-  a defined order.
+**DECIDED 2026-12-16: config files are YAML** (~~TOML~~), because they are
+mostly nested maps. A saved config holds every sensor's thresholds, the
+pad's groups and this computer's presets; an exported preset holds only itself.
+Loading asks first, then: thresholds replace those of the pad being edited (or
+every pad, if that is checked); groups and presets are added, replacing any of
+the same name; presets are not applied. The whole file is checked before
+anything changes. **Sensor On / Off is not saved in a file**, so a load leaves
+it as the pad has it. The computer's presets are the same format, in
+`presets.yaml` in the app's data folder.
+
+**Undo** puts back the thresholds from before the last preset or file. It does
+not restore groups or presets, and goes away at the next edit by hand.
+
+**The applied preset is marked** (the user, 2026-12-16): its button is
+highlighted (a user preset is named on **Mine**), with a `*` once the pad's
+thresholds differ from it. Changing them back removes the star. Sensor On / Off
+doesn't count. Kept on this PC, per pad; a loaded file or an Undo resets it.
+
+**DECIDED 2026-12-16: the system's own file dialog** (`rfd`; ~~`egui-file-dialog`,
+drawn by egui~~), so it looks and behaves like every other program's. On Linux it
+uses the desktop portal and falls back to **zenity**. Under `cage` on the dancebox
+there is likely no portal, so zenity will need installing; not tried.
 
 **UI decisions** (the user, 2026-10-27):
 - **DECIDED: a sidebar of sections** (e.g. Overview, Sensors, Lights,

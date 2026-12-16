@@ -14,3 +14,15 @@ krakenpad = { path = "../../sdk", features = ["sim"] }
 eframe = { version = "=0.37.0", features = ["persistence"] }
 # termination: SIGTERM and SIGHUP as well as Ctrl-C.
 ctrlc = { version = "3.5.4", features = ["termination"] }
+# Config and preset files (docs/HOST_SOFTWARE.md → "Config files").
+serde = { version = "1", features = ["derive"] }
+serde-saphyr = "3"
+# The system's own file dialog. On Linux it asks the desktop portal, and falls
+# back to zenity where there is none.
+rfd = "0.18"
+# Waits for that dialog on a thread of its own.
+pollster = "1"
+
+[dev-dependencies]
+# Lays widgets out headlessly in tests.
+egui_kittest = "=0.37.0"

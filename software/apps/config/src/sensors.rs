@@ -11,6 +11,7 @@ use krakenpad::{
 
 use crate::groups::{self, CHANNEL_NAMES, DRAW_ORDER, Edit, Group, Sensors, Spread, Use};
 use crate::overview::NAMES;
+use crate::presets::{Marks, PresetBar};
 
 const CELL_W: f32 = 112.0;
 /// A panel's height shrinks with the window, between these, so the sliders
@@ -18,9 +19,10 @@ const CELL_W: f32 = 112.0;
 const CELL_H: (f32, f32) = (86.0, 124.0);
 /// Roughly what a pad card and the editor need besides the panels themselves,
 /// with five group rows showing.
-const BELOW_PANELS: f32 = 340.0;
+const BELOW_PANELS: f32 = 390.0;
 const NAME_W: f32 = 170.0;
-const VALUE_W: f32 = 64.0;
+/// Wide enough for the longest range, "1000–1000", so nothing after it moves.
+const VALUE_W: f32 = 82.0;
 const GAP: f32 = 6.0;
 const BAR_W: f32 = 18.0;
 const SLIDER_W: f32 = 340.0;
@@ -29,7 +31,7 @@ const NUDGE: i32 = 10;
 const MIN_VIEW: u16 = 50;
 /// When a pad connects, the view is fitted to its thresholds with this much
 /// either side.
-const VIEW_MARGIN: u16 = 50;
+const VIEW_MARGIN: u16 = 25;
 
 /// The part of the 0–1000 scale the bars and sliders show: (bottom, top).
 type View = (u16, u16);
@@ -48,6 +50,7 @@ pub struct SensorsPage {
     every_pad: bool,
     new_group: String,
     error: Option<String>,
+    presets: PresetBar,
 }
 
 /// A slider drag in progress. Moves are applied to the thresholds as they
@@ -73,11 +76,17 @@ fn threshold_bounds(pads: &[Pad]) -> Option<(u16, u16)> {
 }
 
 impl SensorsPage {
-    pub fn new(auto_view: bool) -> Self {
+    pub fn new(auto_view: bool, current_presets: Marks) -> Self {
         SensorsPage {
             auto_view,
+            presets: PresetBar::new(current_presets),
             ..Default::default()
         }
+    }
+
+    /// The preset last applied to each pad, to keep on this PC.
+    pub fn current_presets(&self) -> &Marks {
+        self.presets.current()
     }
 
     /// With Auto, the view follows the thresholds. Without it, the view is
@@ -108,7 +117,7 @@ impl SensorsPage {
         }
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, pads: &[Pad]) {
+    pub fn show(&mut self, ui: &mut egui::Ui, frame: &eframe::Frame, pads: &[Pad]) {
         ui.heading("Sensors");
         ui.add_space(8.0);
         if pads.is_empty() {
@@ -240,6 +249,12 @@ impl SensorsPage {
             }
         });
 
+        let targets: Vec<&Pad> = pads
+            .iter()
+            .filter(|p| self.every_pad || p.player() == target)
+            .collect();
+        self.presets.show(ui, frame, pads, pad, &targets);
+
         ui.horizontal_wrapped(|ui| {
             ui.label("Select every");
             for ch in DRAW_ORDER {
@@ -367,6 +382,10 @@ impl SensorsPage {
                     new_groups = Some(list);
                 }
             });
+
+        if new_use.is_some() || edit.is_some() {
+            self.presets.forget_undo();
+        }
 
         if let Some(to) = new_use {
             self.error = None;
@@ -908,4 +927,33 @@ fn double_slider(
         relative,
         to: value_at(rect, view, pos.x),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    use super::*;
+
+    #[test]
+    fn a_mixed_range_does_not_widen_its_box() {
+        let mut config = PadConfig::default();
+        let c = &mut config.panels[0].channels;
+        (c[0].press, c[0].release) = (999, 998);
+        (c[1].press, c[1].release) = (1000, 999);
+        for ch in &mut c[2..] {
+            ch.populated = false;
+        }
+        let h = Harness::builder()
+            .with_accessibility_check(false)
+            .build_ui(|ui| {
+                ui.horizontal(|ui| {
+                    threshold_row(ui, 0, &config, groups::panel(0), (0, CAL_MAX), false);
+                });
+            });
+        for value in h.get_all_by_role(egui::accesskit::Role::SpinButton) {
+            assert_eq!(value.rect().width(), VALUE_W);
+        }
+    }
 }

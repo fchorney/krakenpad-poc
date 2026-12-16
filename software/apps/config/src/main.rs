@@ -4,8 +4,10 @@
 //!     cargo run -p krakenpad-config -- --sim       (simulated pads, no hardware)
 
 mod app;
+mod files;
 mod groups;
 mod overview;
+mod presets;
 mod sensors;
 mod sim_window;
 mod worker;
@@ -40,7 +42,7 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title(title)
             .with_inner_size([1200.0, 860.0])
-            .with_min_inner_size([1000.0, 700.0]),
+            .with_min_inner_size([1050.0, 700.0]),
         ..Default::default()
     };
     eframe::run_native(

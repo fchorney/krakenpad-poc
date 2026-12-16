@@ -12,6 +12,8 @@ use crate::{overview, worker};
 
 /// Storage key for the Sensors page's Auto view checkbox.
 const AUTO_VIEW_KEY: &str = "sensor-view-auto";
+/// Storage key for the preset last applied to each pad.
+const PRESETS_KEY: &str = "applied-presets";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -93,6 +95,9 @@ impl App {
                 cc.storage
                     .and_then(|s| eframe::get_value(s, AUTO_VIEW_KEY))
                     .unwrap_or(true),
+                cc.storage
+                    .and_then(|s| eframe::get_value(s, PRESETS_KEY))
+                    .unwrap_or_default(),
             ),
             sim: sim.map(SimWindow::new),
             screenshot: std::env::var("KRAKENPAD_SCREENSHOT").ok(),
@@ -103,6 +108,7 @@ impl App {
 impl eframe::App for App {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, AUTO_VIEW_KEY, &self.sensors.auto_view);
+        eframe::set_value(storage, PRESETS_KEY, self.sensors.current_presets());
     }
 
     /// An edit queued in the last second would otherwise be lost.
@@ -112,7 +118,7 @@ impl eframe::App for App {
         }
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         egui::Panel::left("sections")
             .resizable(false)
             .exact_size(150.0)
@@ -154,7 +160,7 @@ impl eframe::App for App {
                 // Sensors lays itself out in the window and scrolls its own
                 // lists; the other pages scroll whole.
                 if self.page == Page::Sensors {
-                    self.sensors.show(ui, &pads);
+                    self.sensors.show(ui, frame, &pads);
                     return;
                 }
                 egui::ScrollArea::vertical().show(ui, |ui| match self.page {

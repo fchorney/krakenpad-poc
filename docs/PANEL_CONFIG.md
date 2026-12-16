@@ -422,7 +422,8 @@ after 2,048 writes to one sector, so it is rare.
   what exists, default the rest" and never needs a person.
 - **The SDK reads the master's version** (USB device info) and won't write a
   format the master doesn't speak.
-- **Later, not designed:** export and import of a pad's config to a file through
+- **Built 2026-12-16 in the config app, not the SDK** (`docs/HOST_SOFTWARE.md`
+  → "Config app"). ~~Later, not designed:~~ As planned then: export and import of a pad's config to a file through
   the SDK, as a backup and to copy calibration between pads. It may cover only
   a subset of the config; to think about when it's built. **The config app's
   file also carries its metadata, the named sensor groups included** (the

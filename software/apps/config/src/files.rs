@@ -1,0 +1,492 @@
+//! Config and preset files (`docs/HOST_SOFTWARE.md` → "Config files").
+//!
+//! One YAML format holds any of: a pad's thresholds, its sensor groups and
+//! presets. A saved config has all three, an exported preset only itself, and
+//! the presets kept on this PC are the same file again.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use krakenpad::{CAL_MAX, GROUP_NAME_LEN, MAX_GROUPS, PadConfig};
+use serde::{Deserialize, Serialize};
+
+use crate::groups::{self, CHANNEL_NAMES, Group, Sensors};
+use crate::overview::NAMES;
+
+const FORMAT: &str = "krakenpad";
+const VERSION: u32 = 1;
+
+/// A press and release pair per group. Groups may overlap: they are applied
+/// from the most sensors to the fewest, so the narrower one wins.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Preset {
+    pub name: String,
+    pub entries: Vec<Entry>,
+}
+
+/// The group's sensors are kept here, not looked up by name: the pad a preset
+/// is applied to may not have that group.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub group: String,
+    pub sensors: Sensors,
+    pub press: u16,
+    pub release: u16,
+}
+
+/// What a file holds.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Contents {
+    /// (panel, channel, press, release).
+    pub thresholds: Vec<(usize, usize, u16, u16)>,
+    pub groups: Vec<Group>,
+    pub presets: Vec<Preset>,
+}
+
+/// The built-in sensitivity levels. Untuned placeholders but for Medium, the
+/// firmware's default.
+pub fn built_in() -> Vec<Preset> {
+    [("Low", 950, 925), ("Medium", 930, 905), ("High", 890, 865)]
+        .map(|(name, press, release)| Preset {
+            name: name.into(),
+            entries: vec![Entry {
+                group: "All".into(),
+                sensors: groups::ALL,
+                press,
+                release,
+            }],
+        })
+        .into()
+}
+
+/// Broadest group first; equal sizes stay in list order.
+fn broadest_first(sensors: &mut [(Sensors, usize)]) {
+    sensors.sort_by_key(|&(s, _)| std::cmp::Reverse(s.count_ones()));
+}
+
+/// Sets the preset's values on the populated sensors. Sensors in none of its
+/// groups keep theirs.
+pub fn apply_preset(config: &mut PadConfig, preset: &Preset) {
+    let mut order: Vec<_> = preset
+        .entries
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (e.sensors, i))
+        .collect();
+    broadest_first(&mut order);
+    for (sensors, i) in order {
+        for (p, ch) in groups::iter(sensors) {
+            let c = &mut config.panels[p].channels[ch];
+            if c.populated {
+                c.press = preset.entries[i].press;
+                c.release = preset.entries[i].release;
+            }
+        }
+    }
+}
+
+/// A preset of these groups that says what `config` does now. Each group takes
+/// the mean of the sensors no narrower group will override, so a config that is
+/// uniform per group comes back exactly. A group with no populated sensor is
+/// left out.
+pub fn capture(name: &str, config: &PadConfig, chosen: &[Group]) -> Preset {
+    let mut order: Vec<_> = chosen
+        .iter()
+        .enumerate()
+        .map(|(i, g)| (g.sensors, i))
+        .collect();
+    broadest_first(&mut order);
+    let entries = order
+        .iter()
+        .enumerate()
+        .filter_map(|(at, &(sensors, i))| {
+            let later = order[at + 1..].iter().fold(0, |s, o| s | o.0);
+            let spread = groups::spread(config, sensors & !later)
+                .or_else(|| groups::spread(config, sensors))?;
+            Some(Entry {
+                group: chosen[i].name.clone(),
+                sensors,
+                press: spread.press.2,
+                release: spread.release.2,
+            })
+        })
+        .collect();
+    Preset {
+        name: name.into(),
+        entries,
+    }
+}
+
+/// How many populated sensors applying the preset would change.
+pub fn changes(config: &PadConfig, preset: &Preset) -> usize {
+    let mut after = *config;
+    apply_preset(&mut after, preset);
+    groups::iter(groups::ALL)
+        .filter(|&(p, ch)| after.panels[p].channels[ch] != config.panels[p].channels[ch])
+        .count()
+}
+
+/// Every sensor's thresholds, fitted or not.
+pub fn thresholds(config: &PadConfig) -> Vec<(usize, usize, u16, u16)> {
+    groups::iter(groups::ALL)
+        .map(|(p, ch)| {
+            let c = config.panels[p].channels[ch];
+            (p, ch, c.press, c.release)
+        })
+        .collect()
+}
+
+/// Sensor On / Off is left as the pad has it.
+pub fn apply_thresholds(config: &mut PadConfig, list: &[(usize, usize, u16, u16)]) {
+    for &(p, ch, press, release) in list {
+        let c = &mut config.panels[p].channels[ch];
+        c.press = press;
+        c.release = release;
+    }
+}
+
+/// `into` with `new` replacing those of the same name and the rest added,
+/// stopping at `max`. Also returns the names that didn't fit.
+pub fn merge<T: Clone>(
+    into: &[T],
+    new: &[T],
+    name: impl Fn(&T) -> &str,
+    max: usize,
+) -> (Vec<T>, Vec<String>) {
+    let mut out = into.to_vec();
+    let mut left = Vec::new();
+    for n in new {
+        if let Some(at) = out.iter().position(|o| name(o) == name(n)) {
+            out[at] = n.clone();
+        } else if out.len() < max {
+            out.push(n.clone());
+        } else {
+            left.push(name(n).to_string());
+        }
+    }
+    (out, left)
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileData {
+    format: String,
+    version: u32,
+    /// Panel name, then channel name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    thresholds: BTreeMap<String, BTreeMap<String, Pair>>,
+    #[serde(default, rename = "group", skip_serializing_if = "Vec::is_empty")]
+    groups: Vec<FileGroup>,
+    #[serde(default, rename = "preset", skip_serializing_if = "Vec::is_empty")]
+    presets: Vec<FilePreset>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pair {
+    press: u16,
+    release: u16,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileGroup {
+    name: String,
+    /// "U S": panel, then channel.
+    sensors: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FilePreset {
+    name: String,
+    #[serde(rename = "group")]
+    groups: Vec<FileEntry>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileEntry {
+    name: String,
+    sensors: Vec<String>,
+    press: u16,
+    release: u16,
+}
+
+fn sensor_names(s: Sensors) -> Vec<String> {
+    groups::iter(s)
+        .map(|(p, ch)| format!("{} {}", NAMES[p], CHANNEL_NAMES[ch]))
+        .collect()
+}
+
+fn panel_index(name: &str) -> Result<usize, String> {
+    NAMES
+        .iter()
+        .position(|&n| n == name)
+        .ok_or_else(|| format!("no panel called \"{name}\""))
+}
+
+fn channel_index(name: &str) -> Result<usize, String> {
+    CHANNEL_NAMES
+        .iter()
+        .position(|&n| n == name)
+        .ok_or_else(|| format!("no sensor called \"{name}\""))
+}
+
+fn sensor_set(names: &[String]) -> Result<Sensors, String> {
+    names.iter().try_fold(0, |set, n| {
+        let (p, ch) = n
+            .split_once(' ')
+            .ok_or_else(|| format!("\"{n}\" is not a panel and a sensor"))?;
+        Ok(set | groups::sensor(panel_index(p)?, channel_index(ch)?))
+    })
+}
+
+fn check_pair(press: u16, release: u16, what: &str) -> Result<(), String> {
+    if release < press && press <= CAL_MAX {
+        Ok(())
+    } else {
+        Err(format!(
+            "{what}: release {release} must be below press {press}, at most {CAL_MAX}"
+        ))
+    }
+}
+
+pub fn to_yaml(c: &Contents) -> String {
+    let mut thresholds: BTreeMap<String, BTreeMap<String, Pair>> = BTreeMap::new();
+    for &(p, ch, press, release) in &c.thresholds {
+        thresholds
+            .entry(NAMES[p].into())
+            .or_default()
+            .insert(CHANNEL_NAMES[ch].into(), Pair { press, release });
+    }
+    let data = FileData {
+        format: FORMAT.into(),
+        version: VERSION,
+        thresholds,
+        groups: c
+            .groups
+            .iter()
+            .map(|g| FileGroup {
+                name: g.name.clone(),
+                sensors: sensor_names(g.sensors),
+            })
+            .collect(),
+        presets: c
+            .presets
+            .iter()
+            .map(|p| FilePreset {
+                name: p.name.clone(),
+                groups: p
+                    .entries
+                    .iter()
+                    .map(|e| FileEntry {
+                        name: e.group.clone(),
+                        sensors: sensor_names(e.sensors),
+                        press: e.press,
+                        release: e.release,
+                    })
+                    .collect(),
+            })
+            .collect(),
+    };
+    serde_saphyr::to_string(&data).expect("strings, numbers and tables always serialise")
+}
+
+/// Reads and checks a whole file, so that nothing is applied from a bad one.
+pub fn from_yaml(text: &str) -> Result<Contents, String> {
+    let data: FileData = serde_saphyr::from_str(text).map_err(|e| e.to_string())?;
+    if data.format != FORMAT {
+        return Err("not a KrakenPad file".into());
+    }
+    if data.version != VERSION {
+        return Err(format!(
+            "file version {}, this app reads {VERSION}",
+            data.version
+        ));
+    }
+    let mut out = Contents::default();
+    for (panel, channels) in &data.thresholds {
+        let p = panel_index(panel)?;
+        for (channel, pair) in channels {
+            check_pair(pair.press, pair.release, &format!("{panel} {channel}"))?;
+            out.thresholds
+                .push((p, channel_index(channel)?, pair.press, pair.release));
+        }
+    }
+    out.thresholds.sort_unstable();
+    if data.groups.len() > MAX_GROUPS {
+        return Err(format!("more than {MAX_GROUPS} groups"));
+    }
+    for g in data.groups {
+        if g.name.is_empty() || g.name.len() > GROUP_NAME_LEN {
+            return Err(format!(
+                "group name \"{}\" must be 1 to {GROUP_NAME_LEN} bytes",
+                g.name
+            ));
+        }
+        out.groups.push(Group {
+            sensors: sensor_set(&g.sensors)?,
+            name: g.name,
+        });
+    }
+    for p in data.presets {
+        if p.name.is_empty() {
+            return Err("a preset has no name".into());
+        }
+        let mut entries = Vec::new();
+        for e in p.groups {
+            check_pair(e.press, e.release, &format!("preset \"{}\"", p.name))?;
+            entries.push(Entry {
+                sensors: sensor_set(&e.sensors)?,
+                group: e.name,
+                press: e.press,
+                release: e.release,
+            });
+        }
+        out.presets.push(Preset {
+            name: p.name,
+            entries,
+        });
+    }
+    Ok(out)
+}
+
+pub fn read(path: &Path) -> Result<Contents, String> {
+    from_yaml(&std::fs::read_to_string(path).map_err(|e| e.to_string())?)
+}
+
+/// Writes beside the file and renames over it, so a failure leaves the old one.
+pub fn write(path: &Path, c: &Contents) -> Result<(), String> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    std::fs::write(&tmp, to_yaml(c))
+        .and_then(|()| std::fs::rename(&tmp, path))
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn group(name: &str, sensors: Sensors) -> Group {
+        Group {
+            name: name.into(),
+            sensors,
+        }
+    }
+
+    fn entry(sensors: Sensors, press: u16) -> Entry {
+        Entry {
+            group: "g".into(),
+            sensors,
+            press,
+            release: press - 10,
+        }
+    }
+
+    #[test]
+    fn the_narrower_group_wins_whatever_the_list_order() {
+        let preset = Preset {
+            name: "p".into(),
+            entries: vec![
+                entry(groups::sensor(1, 0), 700),
+                entry(groups::ALL, 900),
+                entry(groups::panel(1), 800),
+            ],
+        };
+        let mut c = PadConfig::default();
+        c.panels[2].channels[0].populated = false;
+        apply_preset(&mut c, &preset);
+        assert_eq!(c.panels[1].channels[0].press, 700);
+        assert_eq!(c.panels[1].channels[1].press, 800);
+        assert_eq!(c.panels[4].channels[0].press, 900);
+        assert_eq!(c.panels[2].channels[0].press, 930, "unpopulated");
+        assert_eq!(c.first_invalid(), None);
+    }
+
+    #[test]
+    fn capture_reproduces_a_config_uniform_per_group() {
+        let mut c = PadConfig::default();
+        groups::apply(&mut c, groups::panel(1), groups::Edit::Press(870));
+        let chosen = [group("Up", groups::panel(1)), group("All", groups::ALL)];
+        let p = capture("mine", &c, &chosen);
+        assert_eq!(p.entries[0].group, "All");
+        assert_eq!(p.entries[0].press, 930, "Up doesn't drag All's mean down");
+        assert_eq!(p.entries[1].press, 870);
+        assert_eq!(changes(&c, &p), 0);
+        assert_eq!(
+            changes(&c, &capture("m", &c, &chosen[1..])),
+            36,
+            "All alone: the mean"
+        );
+    }
+
+    #[test]
+    fn files_round_trip() {
+        let mut c = PadConfig::default();
+        c.panels[1].channels[2].press = 870;
+        c.panels[1].channels[2].release = 865;
+        let contents = Contents {
+            thresholds: thresholds(&c),
+            groups: vec![group("Ups", groups::panel(1))],
+            presets: built_in(),
+        };
+        let back = from_yaml(&to_yaml(&contents)).unwrap();
+        assert_eq!(back, contents);
+        let mut other = PadConfig::default();
+        other.panels[0].channels[0].enabled = false;
+        apply_thresholds(&mut other, &back.thresholds);
+        assert_eq!(other.panels[1].channels[2], c.panels[1].channels[2]);
+        assert!(!other.panels[0].channels[0].enabled, "On / Off stays");
+        assert_eq!(
+            from_yaml(&to_yaml(&Contents::default())).unwrap(),
+            Contents::default()
+        );
+    }
+
+    #[test]
+    fn names_that_look_like_yaml_survive() {
+        let contents = Contents {
+            groups: ["yes", "123", "a: b", "# x", "- y", "null"]
+                .map(|n| group(n, 1))
+                .into(),
+            ..Default::default()
+        };
+        assert_eq!(from_yaml(&to_yaml(&contents)).unwrap(), contents);
+    }
+
+    #[test]
+    fn bad_files_are_refused() {
+        let head = "format: krakenpad\nversion: 1\n";
+        for (text, part) in [
+            ("format: x\nversion: 1".to_string(), "not a KrakenPad"),
+            ("format: krakenpad\nversion: 2".to_string(), "version 2"),
+            (
+                format!("{head}thresholds: {{ UL: {{ S: {{ press: 5, release: 5 }} }} }}"),
+                "below press",
+            ),
+            (
+                format!("{head}thresholds: {{ XX: {{ S: {{ press: 9, release: 5 }} }} }}"),
+                "no panel",
+            ),
+            (
+                format!("{head}group: [{{ name: a, sensors: [UL Q] }}]"),
+                "no sensor",
+            ),
+            (format!("{head}presets: []"), "unknown field"),
+        ] {
+            let err = from_yaml(&text).unwrap_err();
+            assert!(err.contains(part), "{err}");
+        }
+    }
+
+    #[test]
+    fn merging_replaces_by_name_and_reports_what_did_not_fit() {
+        let into = [group("a", 1), group("b", 2)];
+        let new = [group("b", 3), group("c", 4), group("d", 5)];
+        let (out, left) = merge(&into, &new, |g| &g.name, 3);
+        assert_eq!(out, [group("a", 1), group("b", 3), group("c", 4)]);
+        assert_eq!(left, ["d"]);
+    }
+}
