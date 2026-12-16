@@ -198,6 +198,9 @@ fn connect(shared: &Shared, path: &str) -> bool {
     let Ok(pad) = PadShared::start(path, reader, writer, shared.events.clone()) else {
         return true;
     };
+    if let Some(serial) = shared.opener.lock().unwrap().serial(path) {
+        let _ = pad.serial.set(serial);
+    }
     let info = match pad.handshake() {
         Ok(info) => info,
         Err(_) => {

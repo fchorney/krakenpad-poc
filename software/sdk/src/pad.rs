@@ -175,6 +175,8 @@ struct Counters {
 
 pub(crate) struct PadShared {
     pub path: String,
+    /// The USB serial number, if the transport gives one.
+    pub serial: OnceLock<String>,
     writer: Mutex<Box<dyn Link>>,
     /// Held for a whole command: one in flight per pad.
     cmd_lock: Mutex<()>,
@@ -213,6 +215,7 @@ impl PadShared {
         let seed = (process_epoch().elapsed().as_nanos() % 255) as u8 + 1;
         let pad = Arc::new(PadShared {
             path: path.to_owned(),
+            serial: OnceLock::new(),
             writer: Mutex::new(writer),
             cmd_lock: Mutex::new(()),
             pending: Mutex::new(None),
@@ -602,6 +605,12 @@ impl Pad {
         self.inner
             .player()
             .expect("a Pad is only handed out once registered")
+    }
+
+    /// The master's USB serial number, which its joystick interface shares.
+    /// `None` for a simulated pad.
+    pub fn usb_serial(&self) -> Option<&str> {
+        self.inner.serial.get().map(String::as_str)
     }
 
     pub fn is_connected(&self) -> bool {

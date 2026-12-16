@@ -23,6 +23,10 @@ pub(crate) trait Link: Send {
 pub(crate) trait Opener: Send {
     /// Paths of every KrakenPad vendor interface plugged in now.
     fn scan(&mut self) -> Vec<String>;
+    /// The USB serial number of a path the last scan returned.
+    fn serial(&mut self, _path: &str) -> Option<String> {
+        None
+    }
     /// The (reader, writer) pair for one path.
     fn open(&mut self, path: &str) -> Result<(Box<dyn Link>, Box<dyn Link>)>;
     /// Paths of every Teensy in its bootloader, as of this call.
@@ -77,6 +81,14 @@ impl Opener for HidOpener {
             })
             .map(|d| d.path().to_string_lossy().into_owned())
             .collect()
+    }
+
+    fn serial(&mut self, path: &str) -> Option<String> {
+        self.api
+            .device_list()
+            .find(|d| d.path().to_string_lossy() == path)
+            .and_then(|d| d.serial_number())
+            .map(str::to_owned)
     }
 
     fn open(&mut self, path: &str) -> Result<(Box<dyn Link>, Box<dyn Link>)> {

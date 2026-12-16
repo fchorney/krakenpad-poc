@@ -1,7 +1,8 @@
 # Tester: a minimal dance game in the config app
 
 **Status: planned 2026-12-16; phase 1 (timing core) built, run on a pad with
-presses 2026-12-16.** A "Tester" page in
+presses 2026-12-16. Phases 2 (free loop, calibration) and 3 (play) built
+2026-12-16, neither yet tried with steps on a pad.** A "Tester" page in
 `software/apps/config` for dialling a pad in: generated music at any BPM,
 generated patterns, judgements, timing statistics, footswitch and re-press
 diagnosis, suggested config values and A/B comparisons.
@@ -76,10 +77,14 @@ In `software/apps/config/src/tester/`:
 
 | File | Job |
 |---|---|
-| `mod.rs` | The page: setup, play, report; full-window play |
+| `page.rs` | The page: setup, play, report; full-window play |
+| `engine.rs` | A run, on its own thread: owns the stream and the pad reader, turns presses into taps |
+| `beats.rs` | The beat grid, taps, statistics, calibration |
+| `play.rs` | Play mode: chart settings, the run on screen, its counts |
+| `autoplay.rs` | The autoplayer |
 | `audio/` | Backends, song clock |
 | `synth.rs` | Groove, metronome, optional assist tick |
-| `input/` | Timestamped joystick events; the autoplayer for simulated pads |
+| `input/` | Timestamped joystick events |
 | `chart.rs`, `patterns.rs` | Notes, seeded generators that assign the expected foot |
 | `judge.rs` | Windows and matching, from `deadsync-rules` (`timing.rs`, `judgment.rs`) |
 | `notefield.rs`, `padview.rs` | Drawing |
@@ -91,6 +96,62 @@ In `software/apps/config/src/tester/`:
 Suggestions and A/B use `apply_config`, which never stalls the master. Saving
 happens only after a run.
 
+## The page as built (phase 2, 2026-12-16)
+
+- **Free loop:** BPM 30–300 (a change starts the loop again), drums and bass,
+  metronome or both, volume, and which pad's steps count. A step is a panel
+  going down, timed against the nearest beat: the last one large, then count,
+  mean, spread and the last 32 on a ±100 ms strip. Four lamps show the beat.
+- **Offsets:** global per output device (by its UID), visual (positive draws
+  later; only the lamps so far). Both are kept on this computer.
+- **Calibration:** metronome only, 4 beats of count-in, then the first step on
+  each beat until there are 32. The mean is offered as the global offset,
+  unless the sd is 30 ms or more (DeadSync's `AUTOSYNC_STDDEV_MAX_SECONDS`;
+  its own sample count is 24, ours 32).
+- **Faults** shown while running: no hardware time, audio skips, clock jumps,
+  audio times lost, pad changes missed. A changed output reopens the stream and
+  starts the loop again.
+- With `--sim` the music plays but there are no steps until the autoplayer
+  (phase 3).
+- The SDK gained `Pad::usb_serial()`, which pairs a joystick's reports with P1
+  or P2.
+- **Checked 2026-12-16** on the MacBook speakers: a silent 3 s run had no
+  faults and was on the expected beat (ignored test `a_silent_run_keeps_time`),
+  and the page's layout from a screenshot. **Not checked:** the sound by ear,
+  steps on a pad, calibration end to end.
+
+## Play as built (phase 3, 2026-12-16)
+
+- **Charts:** nine patterns (stream, jacks, footswitches, jumps, brackets,
+  gallops, crossovers, candles, trills; no separate "drills"), on four arrows,
+  arrows and centre, or all nine; 4th to 24th, 2–128 measures, optional holds
+  and mines, seeded. Four beats of count-in. No rolls.
+- **Changed 2026-12-16** (the user, after looking at the charts): in a
+  crossover the other foot stays on its arrow until the crossed foot is back
+  (moving it made spins); jacks, footswitches and trills take "arrows in a row"
+  (4, 2, 8); gallops take a spacing (1–4 beats); with a centre, brackets use it
+  with any arrow. Brackets are mixed with a few single steps, because a foot
+  never takes a panel the other is on. **No pattern may force a double step or a
+  spin** outside jacks (tested).
+- **Judging** runs on the engine's thread, 100 ms behind the present, so a late
+  report never finds its note given up on. After DeadSync: the nearest note on
+  the panel, its windows, hold life (321.5 ms), mines (71.5 ms, or a foot left
+  on one), a row judged by its worst arrow, combo kept on Great or better and a
+  jump adding two.
+- **On screen:** the whole window (Esc stops): the xmod notefield, the last
+  judgement and offset, combo, and the pad with live sensor bars. Afterwards,
+  counts by grade, holds, mines, presses that hit nothing, mean and sd. Nothing
+  is saved yet (phase 4).
+- **Global offset** moves the judgements and the notefield, as in DeadSync; the
+  visual offset only the notefield.
+- A changed audio output stops a run.
+- **Autoplayer** (`--sim` only): chosen lateness and spread; it shows on the pad
+  view but not on the sensor bars.
+- **Checked 2026-12-16:** unit tests (generators, judging, the autoplayer's
+  10 ± 5 ms coming back from the judge on every pattern), a silent autoplayer
+  run on the real output (32 notes, 31 Fantastic+, no faults), and screenshots.
+  **Not checked:** a run by ear and eye, or with real steps.
+
 ## Phases, one session each
 
 1. **Timing core:** the GPL licence file, the CoreAudio backend and song clock,
@@ -101,6 +162,21 @@ happens only after a run.
 5. **Suggester and A/B.**
 
 Later: the dancebox, doubles, device timestamps.
+
+**To revisit: the patterns and "bad" movements** (the user, 2026-12-16; not
+now). Go through each pattern and how it is generally applied so it avoids
+unwanted movements, and consider breaking up the pattern being practised with
+other steps. Brackets are the clear case: on four panels, never taking a panel
+the other foot is on leaves only alternating between two opposite pairs (Up+Left
+with Down+Right, or Down+Left with Up+Right), and sharing one, such as left
+Down+Left then right Down+Right, is a bracket footswitch. An idea: a bracket, a
+few single steps, then the next bracket (today about a quarter of the steps are
+single, by chance, not as a designed phrase).
+
+**Pattern ideas for later** (the user, 2026-12-16): custom patterns; scoobies,
+side switches, box patterns, staircases, and more from a published list of
+common patterns (not looked up yet). SMX-style lifts and rolls are probably not
+worth it: only footswitches need special handling from the pad.
 
 ## Timing test
 

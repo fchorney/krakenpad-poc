@@ -9,6 +9,7 @@ use krakenpad::sim::Simulator;
 use crate::lights::LightsPage;
 use crate::sensors::SensorsPage;
 use crate::sim_window::SimWindow;
+use crate::tester::page::TesterPage;
 use crate::updates::UpdatesPage;
 use crate::{overview, timing, worker};
 
@@ -16,6 +17,8 @@ use crate::{overview, timing, worker};
 const AUTO_VIEW_KEY: &str = "sensor-view-auto";
 /// Storage key for the preset last applied to each pad.
 const PRESETS_KEY: &str = "applied-presets";
+/// Storage key for the Tester page's settings and offsets.
+const TESTER_KEY: &str = "tester";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -23,14 +26,16 @@ enum Page {
     Sensors,
     Timing,
     Lights,
+    Tester,
     Updates,
 }
 
-const PAGES: [(Page, &str); 5] = [
+const PAGES: [(Page, &str); 6] = [
     (Page::Overview, "Overview"),
     (Page::Sensors, "Sensors"),
     (Page::Timing, "Timing"),
     (Page::Lights, "Lights"),
+    (Page::Tester, "Tester"),
     (Page::Updates, "Updates"),
 ];
 
@@ -46,6 +51,7 @@ pub struct App {
     sensors: SensorsPage,
     lights: LightsPage,
     updates: UpdatesPage,
+    tester: TesterPage,
     sim: Option<SimWindow>,
     /// Dev aid: `KRAKENPAD_SCREENSHOT=out.bmp` saves the window once it has
     /// settled, then quits, for checking a layout without the screen.
@@ -112,6 +118,7 @@ impl App {
                 Ok("sensors") => Page::Sensors,
                 Ok("timing") => Page::Timing,
                 Ok("lights") => Page::Lights,
+                Ok("tester") => Page::Tester,
                 Ok("updates") => Page::Updates,
                 _ => Page::Overview,
             },
@@ -125,6 +132,12 @@ impl App {
             ),
             lights: LightsPage::default(),
             updates: UpdatesPage::new(),
+            tester: TesterPage::new(
+                cc.storage
+                    .and_then(|s| eframe::get_value(s, TESTER_KEY))
+                    .unwrap_or_default(),
+                sim.is_some(),
+            ),
             sim: sim.map(SimWindow::new),
             screenshot: std::env::var("KRAKENPAD_SCREENSHOT").ok(),
         }
@@ -135,6 +148,7 @@ impl eframe::App for App {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, AUTO_VIEW_KEY, &self.sensors.auto_view);
         eframe::set_value(storage, PRESETS_KEY, self.sensors.current_presets());
+        eframe::set_value(storage, TESTER_KEY, &self.tester.settings);
     }
 
     /// An edit queued in the last second would otherwise be lost.
@@ -145,10 +159,11 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        egui::Panel::left("sections")
-            .resizable(false)
-            .exact_size(150.0)
-            .show(ui, |ui| {
+        // A chart being played takes the whole window.
+        let full = self.tester.full_window();
+        let sections = egui::Panel::left("sections");
+        if !full {
+            sections.resizable(false).exact_size(150.0).show(ui, |ui| {
                 ui.add_space(10.0);
                 ui.label(RichText::new("KrakenPad").heading().strong());
                 ui.weak(format!("SDK {}", krakenpad::VERSION));
@@ -165,6 +180,10 @@ impl eframe::App for App {
                         if page != Page::Lights {
                             self.lights.stop_patterns();
                         }
+                        // So does the tester's music.
+                        if page != Page::Tester {
+                            self.tester.stop();
+                        }
                     }
                 }
                 if let Some(sim) = &mut self.sim {
@@ -174,6 +193,7 @@ impl eframe::App for App {
                     });
                 }
             });
+        }
 
         egui::CentralPanel::default().show(ui, |ui| match &self.sdk {
             Err(e) => {
@@ -193,6 +213,10 @@ impl eframe::App for App {
                     self.sensors.show(ui, frame, &pads);
                     return;
                 }
+                if full {
+                    self.tester.show(ui, &pads);
+                    return;
+                }
                 egui::ScrollArea::vertical().show(ui, |ui| match self.page {
                     Page::Overview => overview::show(ui, &pads, &self.shared.lock().unwrap()),
                     Page::Sensors => {}
@@ -202,6 +226,7 @@ impl eframe::App for App {
                         }
                     }
                     Page::Lights => self.lights.show(ui, sdk, &pads),
+                    Page::Tester => self.tester.show(ui, &pads),
                     Page::Updates => {
                         self.updates
                             .show(ui, frame, sdk, &pads, &self.shared.lock().unwrap());
@@ -210,7 +235,9 @@ impl eframe::App for App {
             }
         });
 
-        if let Some(sim) = &mut self.sim {
+        if let Some(sim) = &mut self.sim
+            && !full
+        {
             sim.show(ui.ctx());
         }
 

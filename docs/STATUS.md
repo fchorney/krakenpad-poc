@@ -227,7 +227,18 @@ DeadSync integration (the user, 2026-10-23): `docs/TIMESTAMPED_INPUT.md`.
   as DeadSync or better**, using code adapted from it; the app becomes GPL-3.0.
   Measured: audio on the MacBook speakers 3 µs sd; a pad's 10 ms repeats 60 µs
   sd, p99 124 µs, none missed. 56 steps to the click all registered, sd 12 ms
-  including the player. **NEXT: phase 2, the page.**
+  including the player. **Phase 2, the page, built 2026-12-16:** free loop
+  (BPM, drums and bass / metronome), each step's offset with mean and sd,
+  global and visual offsets, 32-step calibration. Silent run and layout checked;
+  **the user still to try it on a pad** (sound, steps, calibration).
+  **Phase 3, play, built 2026-12-16:** nine generated patterns, ITG / FA+
+  judging, a full-window notefield and pad view, and an autoplayer with
+  `--sim`. Unit tests, a silent autoplayer run and screenshots only. **To try:**
+  a run by eye and ear, then with steps on the pad.
+  Crossovers, run lengths, gallop spacing and centre brackets changed the same
+  day after the user looked at the charts. **To revisit later:** how each
+  pattern avoids unwanted movements (`docs/TESTER.md`).
+  **NEXT: phase 4, runs** (session log, report, footswitch diagnosis).
 - **Config app, NEXT (the user, 2026-12-16), one session each:**
   1. ~~**Apply now, save later**~~ **Built 2026-12-16** (USB protocol 4:
      apply config 0x13, save config 0x14; `docs/HOST_SOFTWARE.md` → "Config
