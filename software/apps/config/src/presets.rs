@@ -29,6 +29,8 @@ struct Draft {
     chosen: Vec<bool>,
     /// The timing and footswitch settings too.
     settings: bool,
+    /// Which sensors are off, too.
+    on_off: bool,
 }
 
 #[derive(Default)]
@@ -45,7 +47,7 @@ pub struct PresetBar {
     draft: Option<Draft>,
     /// A file read and waiting for a yes.
     loading: Option<(String, Contents)>,
-    /// Thresholds and applied preset as they were before the last preset or
+    /// Config and applied preset as they were before the last preset or
     /// file.
     undo: Vec<(u8, PadConfig, Option<String>)>,
     /// What happened last, and whether it failed.
@@ -173,7 +175,7 @@ impl PresetBar {
         ok
     }
 
-    /// Puts the thresholds back, on whichever pads were changed.
+    /// Puts the config back, on whichever pads were changed.
     fn undo(&mut self, pads: &[Pad]) {
         self.say("Undone");
         for (player, before, mark) in std::mem::take(&mut self.undo) {
@@ -285,6 +287,9 @@ impl PresetBar {
                         if p.settings.is_some() {
                             ui.weak("and timing and footswitch settings");
                         }
+                        if let Some(off) = p.off {
+                            ui.weak(format!("and sensors on or off: {}", off_text(off)));
+                        }
                         if ui.button("Apply").clicked() {
                             apply = Some(p.clone());
                         }
@@ -327,19 +332,22 @@ impl PresetBar {
                     name: String::new(),
                     chosen,
                     settings: true,
+                    on_off: true,
                 });
             }
             ui.add_space(16.0);
             if ui
                 .add_enabled(idle && config.is_some(), egui::Button::new("Save file…"))
                 .on_hover_text(
-                    "This pad's thresholds, settings, lights and groups, and your presets",
+                    "This pad's thresholds, sensors on or off, settings, lights and groups, \
+                     and your presets",
                 )
                 .clicked()
                 && let Some(c) = &config
             {
                 let contents = Contents {
                     thresholds: files::thresholds(c),
+                    off: Some(files::off_sensors(c)),
                     settings: Some(c.settings),
                     groups: pad_groups.clone().unwrap_or_default(),
                     presets: self.presets.clone(),
@@ -358,7 +366,7 @@ impl PresetBar {
             if !self.undo.is_empty()
                 && ui
                     .button("Undo")
-                    .on_hover_text("The thresholds as they were before the preset or file")
+                    .on_hover_text("The pad as it was before the preset or file")
                     .clicked()
             {
                 self.undo(pads);
@@ -468,7 +476,7 @@ impl PresetBar {
                 .map(|(g, _)| g.clone())
                 .collect();
             let name = draft.name.trim().to_string();
-            let preset = files::capture(&name, config, &picked, draft.settings);
+            let preset = files::capture(&name, config, &picked, draft.settings, draft.on_off);
             for (g, on) in all.iter().zip(&mut draft.chosen) {
                 ui.horizontal(|ui| {
                     ui.checkbox(on, &g.name);
@@ -482,6 +490,13 @@ impl PresetBar {
             }
             ui.add_space(6.0);
             ui.checkbox(&mut draft.settings, "Timing and footswitch settings");
+            ui.checkbox(
+                &mut draft.on_off,
+                format!(
+                    "Which sensors are off: {}",
+                    off_text(files::off_sensors(config))
+                ),
+            );
             ui.add_space(6.0);
             let differ = files::changes(config, &preset);
             if differ > 0 {
@@ -541,8 +556,14 @@ impl PresetBar {
             ui.add_space(6.0);
             if !contents.thresholds.is_empty() {
                 ui.label(format!(
-                    "Thresholds for {} sensors, replacing {pads}'s. Sensor On / Off stays as it is.",
+                    "Thresholds for {} sensors, replacing {pads}'s.",
                     contents.thresholds.len()
+                ));
+            }
+            if let Some(off) = contents.off {
+                ui.label(format!(
+                    "Sensors on or off, replacing {pads}'s: {}.",
+                    off_text(off)
                 ));
             }
             if contents.settings.is_some() {
@@ -586,11 +607,14 @@ impl PresetBar {
             let (list, _) = files::merge(&self.presets, &c.presets, |p| &p.name, usize::MAX);
             self.keep(list);
         }
-        if !c.thresholds.is_empty() || c.settings.is_some() {
+        if !c.thresholds.is_empty() || c.settings.is_some() || c.off.is_some() {
             self.change(targets, |config| {
                 files::apply_thresholds(config, &c.thresholds);
                 if let Some(s) = c.settings {
                     config.settings = s;
+                }
+                if let Some(off) = c.off {
+                    files::apply_off(config, off);
                 }
             });
             for p in targets {
@@ -631,6 +655,13 @@ impl PresetBar {
     }
 }
 
+fn off_text(off: groups::Sensors) -> String {
+    match off.count_ones() {
+        0 => "none off".to_string(),
+        n => format!("{n} off"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant};
@@ -662,6 +693,7 @@ mod tests {
                 release: 865,
                 repress: 880,
             }],
+            off: Some(groups::sensor(4, 0)),
             settings: Some(krakenpad::PadSettings {
                 repress: false,
                 ..Default::default()
@@ -678,6 +710,7 @@ mod tests {
         assert_eq!(pad.config().unwrap().panels[1].channels[0].press, 870);
         assert_eq!(pad.sensor_groups().unwrap(), contents.groups);
         assert!(!pad.config().unwrap().settings.repress);
+        assert!(!pad.config().unwrap().panels[4].channels[0].enabled);
         assert_eq!(bar.presets, contents.presets);
         bar.undo(&pads);
         assert_eq!(pad.config().unwrap(), before);

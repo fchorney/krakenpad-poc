@@ -395,7 +395,14 @@ High**, **Mine** (the user's own: apply, export, delete), Save as preset, Save
 file, Load file, Undo.
 - **DECIDED 2026-12-16: a preset holds a press/release pair per group**, not
   per sensor.
-- **DECIDED 2026-12-16: sensor On / Off is not part of a preset.**
+- ~~**DECIDED 2026-12-16: sensor On / Off is not part of a preset.**~~
+  **DECIDED 2026-12-16, later the same day: On / Off travels with presets and
+  config files** (the user: a DeadSync preset with the center off shouldn't
+  need the sensors switched by hand). "No sensor" never does: it describes the
+  pad. A preset holds the list of sensors turned off, not values per group;
+  applying it turns those off and every other fitted sensor on. It is optional
+  when saving a preset (ticked by default, as timing), the built-in levels
+  never set it, and config files always carry it.
 - **DECIDED 2026-12-16: presets are stored only on the computer**, not on the
   master (whose EEPROM has about 170 bytes free anyway). The whole config can
   be exported, and single presets can be exported and imported, to share them.
@@ -416,17 +423,17 @@ pad's groups and this computer's presets; an exported preset holds only itself.
 Loading asks first, then: thresholds replace those of the pad being edited (or
 every pad, if that is checked); groups and presets are added, replacing any of
 the same name; presets are not applied. The whole file is checked before
-anything changes. **Sensor On / Off is not saved in a file**, so a load leaves
-it as the pad has it. The computer's presets are the same format, in
+anything changes. ~~Sensor On / Off is not saved in a file.~~ A saved config
+carries which sensors are off (above). The computer's presets are the same format, in
 `presets.yaml` in the app's data folder.
 
-**Undo** puts back the thresholds from before the last preset or file. It does
+**Undo** puts back the config from before the last preset or file. It does
 not restore groups or presets, and goes away at the next edit by hand.
 
 **The applied preset is marked** (the user, 2026-12-16): its button is
 highlighted (a user preset is named on **Mine**), with a `*` once the pad's
 thresholds differ from it. Changing them back removes the star. Sensor On / Off
-doesn't count. Kept on this PC, per pad; a loaded file or an Undo resets it.
+counts only for a preset that includes it. Kept on this PC, per pad; a loaded file or an Undo resets it.
 
 **DECIDED 2026-12-16: the system's own file dialog** (`rfd`; ~~`egui-file-dialog`,
 drawn by egui~~), so it looks and behaves like every other program's. On Linux it

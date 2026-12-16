@@ -1,7 +1,7 @@
 //! Config and preset files (`docs/HOST_SOFTWARE.md` → "Config files").
 //!
-//! One YAML format holds any of: a pad's thresholds, its sensor groups and
-//! presets. A saved config has all three, an exported preset only itself, and
+//! One YAML format holds any of: a pad's thresholds, which sensors are off, its
+//! sensor groups and presets. A saved config has all of these, an exported preset only itself, and
 //! the presets kept on this PC are the same file again.
 
 use std::collections::BTreeMap;
@@ -27,6 +27,9 @@ pub struct Preset {
     pub entries: Vec<Entry>,
     /// The pad's timing and footswitch settings, if the preset sets them.
     pub settings: Option<PadSettings>,
+    /// The sensors turned off, if the preset sets On / Off: every other fitted
+    /// sensor is turned on.
+    pub off: Option<Sensors>,
 }
 
 /// The group's sensors are kept here, not looked up by name: the pad a preset
@@ -53,6 +56,8 @@ pub struct Threshold {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Contents {
     pub thresholds: Vec<Threshold>,
+    /// As [`Preset::off`].
+    pub off: Option<Sensors>,
     pub settings: Option<PadSettings>,
     pub groups: Vec<Group>,
     pub presets: Vec<Preset>,
@@ -73,6 +78,7 @@ pub fn built_in() -> Vec<Preset> {
                 repress: press,
             }],
             settings: None,
+            off: None,
         })
         .into()
 }
@@ -80,6 +86,27 @@ pub fn built_in() -> Vec<Preset> {
 /// Broadest group first; equal sizes stay in list order.
 fn broadest_first(sensors: &mut [(Sensors, usize)]) {
     sensors.sort_by_key(|&(s, _)| std::cmp::Reverse(s.count_ones()));
+}
+
+/// The fitted sensors that are turned off.
+pub fn off_sensors(config: &PadConfig) -> Sensors {
+    groups::iter(groups::ALL)
+        .filter(|&(p, ch)| {
+            let c = config.panels[p].channels[ch];
+            c.populated && !c.enabled
+        })
+        .fold(0, |s, (p, ch)| s | groups::sensor(p, ch))
+}
+
+/// Turns the fitted sensors in `off` off and every other fitted one on. What is
+/// fitted describes the pad, so it is never changed.
+pub fn apply_off(config: &mut PadConfig, off: Sensors) {
+    for (p, ch) in groups::iter(groups::ALL) {
+        let c = &mut config.panels[p].channels[ch];
+        if c.populated {
+            c.enabled = off & groups::sensor(p, ch) == 0;
+        }
+    }
 }
 
 /// Sets the preset's values on the populated sensors. Sensors in none of its
@@ -106,13 +133,22 @@ pub fn apply_preset(config: &mut PadConfig, preset: &Preset) {
     if let Some(s) = preset.settings {
         config.settings = s;
     }
+    if let Some(off) = preset.off {
+        apply_off(config, off);
+    }
 }
 
 /// A preset of these groups that says what `config` does now. Each group takes
 /// the mean of the sensors no narrower group will override, so a config that is
 /// uniform per group comes back exactly. A group with no populated sensor is
 /// left out.
-pub fn capture(name: &str, config: &PadConfig, chosen: &[Group], settings: bool) -> Preset {
+pub fn capture(
+    name: &str,
+    config: &PadConfig,
+    chosen: &[Group],
+    settings: bool,
+    on_off: bool,
+) -> Preset {
     let mut order: Vec<_> = chosen
         .iter()
         .enumerate()
@@ -139,12 +175,14 @@ pub fn capture(name: &str, config: &PadConfig, chosen: &[Group], settings: bool)
         name: name.into(),
         entries,
         settings: settings.then_some(config.settings),
+        off: on_off.then(|| off_sensors(config)),
     }
 }
 
 /// The preset with its values taken from `config`: the same groups, and the
-/// timing settings if it had them. A group with nothing populated on this pad
-/// keeps the values it had.
+/// timing settings and On / Off if it had them. A group with nothing populated
+/// on this pad keeps the values it had, as does On / Off for a sensor this pad
+/// doesn't have.
 pub fn update(config: &PadConfig, preset: &Preset) -> Preset {
     let chosen: Vec<Group> = preset
         .entries
@@ -154,7 +192,20 @@ pub fn update(config: &PadConfig, preset: &Preset) -> Preset {
             sensors: e.sensors,
         })
         .collect();
-    let mut new = capture(&preset.name, config, &chosen, preset.settings.is_some());
+    let mut new = capture(
+        &preset.name,
+        config,
+        &chosen,
+        preset.settings.is_some(),
+        preset.off.is_some(),
+    );
+    if let (Some(new), Some(old)) = (&mut new.off, preset.off) {
+        for (p, ch) in groups::iter(old) {
+            if !config.panels[p].channels[ch].populated {
+                *new |= groups::sensor(p, ch);
+            }
+        }
+    }
     new.entries = preset
         .entries
         .iter()
@@ -201,7 +252,7 @@ pub fn thresholds(config: &PadConfig) -> Vec<Threshold> {
         .collect()
 }
 
-/// Sensor On / Off is left as the pad has it.
+/// Only the thresholds: On / Off is [`apply_off`]'s.
 pub fn apply_thresholds(config: &mut PadConfig, list: &[Threshold]) {
     for t in list {
         let c = &mut config.panels[t.panel].channels[t.ch];
@@ -241,6 +292,9 @@ struct FileData {
     /// Panel name, then channel name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     thresholds: BTreeMap<String, BTreeMap<String, Pair>>,
+    /// The sensors turned off, "U S"; absent leaves On / Off alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    off: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pad: Option<FileSettings>,
     #[serde(default, rename = "group", skip_serializing_if = "Vec::is_empty")]
@@ -389,6 +443,8 @@ struct FilePreset {
     groups: Vec<FileEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pad: Option<FileSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    off: Option<Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -460,6 +516,7 @@ pub fn to_yaml(c: &Contents) -> String {
         format: FORMAT.into(),
         version: VERSION,
         thresholds,
+        off: c.off.map(sensor_names),
         pad: c.settings.map(FileSettings::from),
         lights: c.lights.map(FileLights::from),
         groups: c
@@ -487,6 +544,7 @@ pub fn to_yaml(c: &Contents) -> String {
                     })
                     .collect(),
                 pad: p.settings.map(FileSettings::from),
+                off: p.off.map(sensor_names),
             })
             .collect(),
     };
@@ -506,6 +564,7 @@ pub fn from_yaml(text: &str) -> Result<Contents, String> {
         ));
     }
     let mut out = Contents {
+        off: data.off.as_deref().map(sensor_set).transpose()?,
         settings: data.pad.map(FileSettings::check).transpose()?,
         lights: data.lights.map(FileLights::check).transpose()?,
         ..Default::default()
@@ -564,6 +623,7 @@ pub fn from_yaml(text: &str) -> Result<Contents, String> {
             name: p.name,
             entries,
             settings: p.pad.map(FileSettings::check).transpose()?,
+            off: p.off.as_deref().map(sensor_set).transpose()?,
         });
     }
     Ok(out)
@@ -613,6 +673,7 @@ mod tests {
                 entry(groups::panel(1), 800),
             ],
             settings: None,
+            off: None,
         };
         let mut c = PadConfig::default();
         c.panels[2].channels[0].populated = false;
@@ -629,13 +690,13 @@ mod tests {
         let mut c = PadConfig::default();
         groups::apply(&mut c, groups::panel(1), groups::Edit::Press(870));
         let chosen = [group("Up", groups::panel(1)), group("All", groups::ALL)];
-        let p = capture("mine", &c, &chosen, true);
+        let p = capture("mine", &c, &chosen, true, false);
         assert_eq!(p.entries[0].group, "All");
         assert_eq!(p.entries[0].press, 930, "Up doesn't drag All's mean down");
         assert_eq!(p.entries[1].press, 870);
         assert_eq!(changes(&c, &p), 0);
         assert_eq!(
-            changes(&c, &capture("m", &c, &chosen[1..], false)),
+            changes(&c, &capture("m", &c, &chosen[1..], false, false)),
             36,
             "All alone: the mean"
         );
@@ -645,7 +706,7 @@ mod tests {
     fn updating_keeps_the_groups_and_takes_the_values() {
         let mut c = PadConfig::default();
         let chosen = [group("Up", groups::panel(1)), group("All", groups::ALL)];
-        let old = capture("mine", &c, &chosen, false);
+        let old = capture("mine", &c, &chosen, false, false);
         groups::apply(&mut c, groups::ALL, groups::Edit::Press(950));
         groups::apply(&mut c, groups::panel(1), groups::Edit::Press(870));
         let new = update(&c, &old);
@@ -667,6 +728,7 @@ mod tests {
         c.settings.release_debounce_ms = 8;
         let contents = Contents {
             thresholds: thresholds(&c),
+            off: Some(groups::sensor(4, 1)),
             settings: Some(c.settings),
             groups: vec![group("Ups", groups::panel(1))],
             presets: built_in(),
@@ -687,6 +749,38 @@ mod tests {
             from_yaml(&to_yaml(&Contents::default())).unwrap(),
             Contents::default()
         );
+    }
+
+    #[test]
+    fn on_off_travels_only_where_it_is_included() {
+        let chosen = [group("All", groups::ALL)];
+        let mut off = PadConfig::default();
+        groups::set_use(&mut off, groups::panel(4), groups::Use::Off);
+        let center_off = capture("deadsync", &off, &chosen, false, true);
+        let all_on = capture("all", &PadConfig::default(), &chosen, false, true);
+        let thresholds_only = capture("t", &PadConfig::default(), &chosen, false, false);
+
+        let mut pad = PadConfig::default();
+        pad.panels[0].channels[0].populated = false;
+        apply_preset(&mut pad, &center_off);
+        assert_eq!(off_sensors(&pad), groups::panel(4));
+        apply_preset(&mut pad, &thresholds_only);
+        assert_eq!(off_sensors(&pad), groups::panel(4), "left alone");
+        apply_preset(&mut pad, &all_on);
+        assert_eq!(off_sensors(&pad), 0, "back on");
+        assert!(!pad.panels[0].channels[0].populated, "fitted is the pad's");
+
+        // Updating on a pad without the center keeps what the preset had.
+        for c in &mut off.panels[4].channels {
+            c.populated = false;
+        }
+        assert_eq!(update(&off, &center_off).off, Some(groups::panel(4)));
+
+        let contents = Contents {
+            presets: vec![center_off, all_on, thresholds_only],
+            ..Default::default()
+        };
+        assert_eq!(from_yaml(&to_yaml(&contents)).unwrap(), contents);
     }
 
     #[test]

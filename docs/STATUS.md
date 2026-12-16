@@ -256,6 +256,9 @@ DeadSync integration (the user, 2026-10-23): `docs/TIMESTAMPED_INPUT.md`.
   master, so the dancebox's copy needs updating. **To do, on the pad:**
   underglow colour, byte order and re-send after a 12 V cycle; a scope on its
   data line; the correction and patterns; presses with the underglow running.
+- **Config app: sensor On / Off now travels with presets and config files**
+  (built 2026-12-16). Presets with On / Off and timing tried on the pad the same
+  day: "seem to work great" (the user). Saving and loading config files worked too (the user).
 - **Config app, Updates: panel firmware built 2026-12-16** (SDK `update.rs`
   and the Updates page; no firmware change). **Run on the first pad the same
   day: "I think it worked" (the user)**; lights held until the reboot. Read back
