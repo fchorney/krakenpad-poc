@@ -233,6 +233,11 @@ DeadSync integration (the user, 2026-10-23): `docs/TIMESTAMPED_INPUT.md`.
      sensor on the selection). Checked in the simulator only, **not on the
      pad**.
   3. **Config files:** save a pad's thresholds to a file and load them back.
+     **Presets go in them too** (the user, 2026-12-16): built-in low / medium /
+     high plus the user's own. **DECIDED 2026-12-16:** values per group, no
+     sensor On / Off, kept on the PC only; the whole config or single presets
+     export and import. Still open: the built-in values and how overlapping
+     groups apply (`docs/HOST_SOFTWARE.md` → "Config app" → "Presets").
 
   No inner/outer sensor shortcuts: saved groups cover it. Resizing waits for
   the end, once the layout stops changing.

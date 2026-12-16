@@ -385,6 +385,21 @@ beside its name. Thresholds are kept through both. Checked in the simulator
 only. Not built: the "reads like an empty socket" mismatch warning
 (`docs/PANEL_CONFIG.md`).
 
+**Presets (asked for by the user, 2026-12-16; not built):** built-in ones
+such as low, medium and high, plus presets users make.
+- **DECIDED 2026-12-16: a preset holds a press/release pair per group**, not
+  per sensor.
+- **DECIDED 2026-12-16: sensor On / Off is not part of a preset.**
+- **DECIDED 2026-12-16: presets are stored only on the computer**, not on the
+  master (whose EEPROM has about 170 bytes free anyway). The whole config can
+  be exported, and single presets can be exported and imported, to share them.
+
+Open:
+- What the built-in levels' values are. None chosen; they need play on the pad.
+- Which groups a preset names, and what happens where they overlap (All holds
+  every sensor, and custom groups may overlap anything), so applying one needs
+  a defined order.
+
 **UI decisions** (the user, 2026-10-27):
 - **DECIDED: a sidebar of sections** (e.g. Overview, Sensors, Lights,
   Updates), "for now".
