@@ -164,8 +164,8 @@ pub struct Judge {
     pub holds_held: u32,
     pub holds_dropped: u32,
     pub mines_hit: u32,
-    /// Presses that hit nothing.
-    pub strays: u32,
+    /// Presses that hit nothing: (panel, ms).
+    pub strays: Vec<(u8, f64)>,
     pub latest: Option<Latest>,
     /// A bit per panel held down.
     pub held: u16,
@@ -195,7 +195,7 @@ impl Judge {
             holds_held: 0,
             holds_dropped: 0,
             mines_hit: 0,
-            strays: 0,
+            strays: Vec::new(),
             latest: None,
             held: 0,
             now: f64::MIN,
@@ -250,7 +250,7 @@ impl Judge {
             }
         }
         let Some((i, off)) = best else {
-            self.strays += 1;
+            self.strays.push((panel, at));
             return;
         };
         if self.notes[i].note.kind == Kind::Mine {
@@ -260,7 +260,7 @@ impl Judge {
             return;
         }
         let Some(grade) = self.windows.grade(off) else {
-            self.strays += 1;
+            self.strays.push((panel, at));
             return;
         };
         let n = &mut self.notes[i];
@@ -426,7 +426,7 @@ mod tests {
         assert_eq!(j.latest, None);
         j.press(D, 530.0);
         assert_eq!(j.counts[Grade::Excellent as usize], 1);
-        assert_eq!((j.combo, j.strays), (2, 0));
+        assert_eq!((j.combo, j.strays.len()), (2, 0));
         j.advance(600.0);
         assert!(j.finished());
     }
@@ -453,7 +453,7 @@ mod tests {
         assert_eq!(j.notes[0].state, State::Pending);
         j.release(L, 590.0);
         j.press(L, 1500.0);
-        assert_eq!(j.strays, 1);
+        assert_eq!(j.strays, [(L, 1500.0)]);
     }
 
     #[test]

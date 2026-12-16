@@ -9,6 +9,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
+use krakenpad::Pad;
 
 use super::audio::SongClock;
 use super::audio::coreaudio::{Device, Output};
@@ -19,6 +20,7 @@ use super::clock;
 use super::input::Event;
 use super::input::iohid::Reader;
 use super::judge::{Judge, Windows};
+use super::session::Reading;
 use super::synth::{Mix, Synth};
 
 /// Taps kept, far more than a sitting's worth.
@@ -67,11 +69,18 @@ pub struct PlaySetup {
     pub assist_tick: bool,
     /// Steps of the autoplayer's, which then plays instead of the pads.
     pub autoplay: Option<Vec<Edge>>,
+    /// The pads whose sensor readings are kept.
+    pub sensors: Vec<Pad>,
 }
 
 /// A chart being played.
 pub struct Play {
     pub judge: Judge,
+    /// Every press and release the judge was given.
+    pub edges: Vec<Edge>,
+    pub readings: Vec<Reading>,
+    /// Each panel's last reading kept, by the master's clock.
+    seen: HashMap<(u8, u8), u32>,
     setup: PlaySetup,
     /// The next of the autoplayer's edges.
     next: usize,
@@ -83,6 +92,9 @@ impl Play {
     fn new(setup: PlaySetup, bpm: f64) -> Self {
         Self {
             judge: Judge::new(&setup.notes, bpm, setup.windows),
+            edges: Vec::new(),
+            readings: Vec::new(),
+            seen: HashMap::new(),
             setup,
             next: 0,
             pads: HashMap::new(),
@@ -101,25 +113,56 @@ impl Play {
         self.pads.insert(Arc::clone(serial), mask);
         let now = held(&self.pads);
         for panel in 0..9 {
-            match (was >> panel & 1, now >> panel & 1) {
-                (0, 1) => self.judge.press(panel, at),
-                (1, 0) => self.judge.release(panel, at),
-                _ => {}
+            let down = now >> panel & 1 != 0;
+            if down != (was >> panel & 1 != 0) {
+                self.edge(Edge { at, panel, down });
+            }
+        }
+    }
+
+    fn edge(&mut self, e: Edge) {
+        if e.down {
+            self.judge.press(e.panel, e.at);
+        } else {
+            self.judge.release(e.panel, e.at);
+        }
+        self.edges.push(e);
+    }
+
+    /// Keeps the sensor readings that are new, the present being `now` ms. The
+    /// telemetry comes about every 9 ms for each panel, and this is called more
+    /// often than that.
+    fn read(&mut self, now: f64) {
+        for pad in &self.setup.sensors {
+            let snapshot = pad.snapshot();
+            for panel in &snapshot.panels {
+                let (Some(sample), Some(received)) = (panel.sample, panel.received) else {
+                    continue;
+                };
+                let key = (snapshot.player, sample.panel);
+                if self.seen.insert(key, sample.master_us) != Some(sample.master_us) {
+                    self.readings.push(Reading {
+                        at: now - received.elapsed().as_secs_f64() * 1e3,
+                        player: snapshot.player,
+                        sample,
+                    });
+                }
             }
         }
     }
 
     /// The present is `now` ms.
     fn tick(&mut self, now: f64) {
-        if let Some(edges) = &self.setup.autoplay {
-            while let Some(e) = edges.get(self.next).filter(|e| e.at <= now) {
-                if e.down {
-                    self.judge.press(e.panel, e.at);
-                } else {
-                    self.judge.release(e.panel, e.at);
-                }
-                self.next += 1;
-            }
+        self.read(now);
+        while let Some(&e) = self
+            .setup
+            .autoplay
+            .as_ref()
+            .and_then(|a| a.get(self.next))
+            .filter(|e| e.at <= now)
+        {
+            self.edge(e);
+            self.next += 1;
         }
         self.judge.advance(now - JUDGE_BEHIND_MS);
     }
@@ -427,6 +470,7 @@ mod tests {
             offset_ms: 25.0,
             pad: None,
             assist_tick: true,
+            sensors: Vec::new(),
         };
         let mix = Mix::new(Sound::Both, 0.0);
         let engine = Engine::start(180.0, mix, Some(setup), egui::Context::default()).unwrap();

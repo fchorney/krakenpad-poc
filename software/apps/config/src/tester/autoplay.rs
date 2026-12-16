@@ -90,7 +90,7 @@ mod tests {
             assert!((s.sd - 5.0).abs() < 1.0, "{name} sd {}", s.sd);
             assert_eq!(judge.counts[Grade::Miss as usize], 0, "{name}");
             assert_eq!(
-                (judge.strays, judge.mines_hit, judge.holds_dropped),
+                (judge.strays.len(), judge.mines_hit, judge.holds_dropped),
                 (0, 0, 0),
                 "{name}"
             );

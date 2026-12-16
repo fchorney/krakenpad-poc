@@ -1,20 +1,23 @@
 //! The Tester page's play mode: choosing a chart, the run itself and what came
 //! of it.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use eframe::egui::{self, RichText, vec2};
+use eframe::egui::{self, RichText, Sense, pos2, vec2};
 use krakenpad::Pad;
 use serde::{Deserialize, Serialize};
 
 use super::autoplay;
-use super::beats;
 use super::chart::{Lanes, Note};
-use super::engine::{self, Faults, PlaySetup, State};
+use super::engine::{self, DeviceDesc, Faults, PlaySetup, State};
 use super::judge::{Grade, Judge, Preset, Windows};
 use super::notefield::{self, grade_colour};
 use super::padview;
 use super::patterns::{Pattern, Spec, generate};
+use super::report::{BINS, QUICK_MS, Report};
+use super::session::Info;
+use crate::overview::NAMES;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -85,7 +88,14 @@ const PER_BEAT: [(u32, &str); 5] = [
 
 impl PlaySettings {
     /// A chart and how to judge it. `sim` allows the autoplayer.
-    pub fn setup(&mut self, bpm: f64, offset_ms: f64, pad: Option<String>, sim: bool) -> PlaySetup {
+    pub fn setup(
+        &mut self,
+        bpm: f64,
+        offset_ms: f64,
+        pad: Option<String>,
+        sim: bool,
+        sensors: Vec<Pad>,
+    ) -> PlaySetup {
         if self.new_chart {
             self.seed = engine::now() % 100_000;
         }
@@ -94,11 +104,7 @@ impl PlaySettings {
             lanes: self.lanes,
             per_beat: self.per_beat,
             measures: self.measures,
-            run: match self.pattern {
-                Pattern::Jacks => self.jack_run,
-                Pattern::Trills => self.trill_run,
-                _ => self.switch_run,
-            },
+            run: self.run_length(),
             gallop_every: self.gallop_every,
             holds: self.holds,
             mines: self.mines,
@@ -114,6 +120,55 @@ impl PlaySettings {
             pad,
             assist_tick: self.assist_tick,
             autoplay,
+            sensors,
+        }
+    }
+
+    /// What a session says was asked for, once [`Self::setup`] has been made.
+    pub fn info(
+        &self,
+        bpm: f64,
+        offset_ms: f64,
+        visual_offset_ms: f64,
+        device: &DeviceDesc,
+        sim: bool,
+    ) -> Info {
+        let windows = Windows::of(self.preset, self.custom);
+        fn name<T: PartialEq>(all: &[(T, &str)], v: T) -> String {
+            all.iter()
+                .find(|a| a.0 == v)
+                .map_or_else(String::new, |a| a.1.to_owned())
+        }
+        Info {
+            bpm,
+            pattern: name(&Pattern::ALL, self.pattern),
+            lanes: name(&Lanes::ALL, self.lanes),
+            per_beat: self.per_beat,
+            measures: self.measures,
+            run: self.run_length(),
+            gallop_every_rows: self.gallop_every,
+            holds: self.holds,
+            mines: self.mines,
+            seed: self.seed,
+            windows: name(&Preset::ALL, self.preset),
+            fa_plus_ms: windows.fa_plus,
+            tap_windows_ms: windows.tap,
+            global_offset_ms: offset_ms,
+            visual_offset_ms,
+            output: device.name.clone(),
+            output_uid: device.uid.clone(),
+            sample_rate: device.sample_rate,
+            output_latency_ms: device.latency_ms,
+            wireless: device.wireless,
+            autoplay: sim && self.autoplay,
+        }
+    }
+
+    fn run_length(&self) -> u32 {
+        match self.pattern {
+            Pattern::Jacks => self.jack_run,
+            Pattern::Trills => self.trill_run,
+            _ => self.switch_run,
         }
     }
 
@@ -297,6 +352,9 @@ fn faults(ui: &mut egui::Ui, f: Faults) {
 pub struct Results {
     pub judge: Judge,
     pub faults: Faults,
+    pub report: Report,
+    /// The session's folder, or why it wasn't written.
+    pub saved: Result<PathBuf, String>,
 }
 
 impl Results {
@@ -323,15 +381,130 @@ impl Results {
                 format!("{} of {}", j.holds_held, j.holds_held + j.holds_dropped),
             );
             row("Mines hit", j.mines_hit.to_string());
-            row("Extra presses", j.strays.to_string());
-            let s = beats::stats(j.offsets());
+            let s = self.report.timing;
             row(
                 "Timing",
                 format!("mean {:+.1} ms, spread (sd) {:.1} ms", s.mean, s.sd),
             );
         });
+        self.diagnosis(ui);
         faults(ui, self.faults);
+        match &self.saved {
+            Ok(dir) => {
+                ui.horizontal(|ui| {
+                    ui.weak(format!("Saved to {}", dir.display()));
+                    if ui.button("Show folder").clicked()
+                        && let Err(e) = std::process::Command::new("open").arg(dir).spawn()
+                    {
+                        eprintln!("can't open {}: {e}", dir.display());
+                    }
+                });
+            }
+            Err(e) => {
+                ui.colored_label(ui.visuals().error_fg_color, format!("Not saved: {e}"));
+            }
+        }
     }
+
+    /// Each arrow's timing, then what looks wrong.
+    fn diagnosis(&self, ui: &mut egui::Ui) {
+        let r = &self.report;
+        ui.add_space(10.0);
+        ui.strong("Each arrow");
+        egui::Grid::new("arrows").num_columns(5).show(ui, |ui| {
+            for heading in ["", "Mean", "Spread (sd)", "Missed", "Early to late, ±50 ms"] {
+                ui.weak(heading);
+            }
+            ui.end_row();
+            for a in &r.arrows {
+                ui.label(NAMES[usize::from(a.panel)]);
+                ui.label(format!("{:+.1} ms", a.timing.mean));
+                ui.label(format!("{:.1} ms", a.timing.sd));
+                ui.label(a.missed.to_string());
+                histogram(ui, &a.histogram);
+                ui.end_row();
+            }
+        });
+
+        ui.add_space(10.0);
+        ui.strong("Things to look at");
+        let f = &r.footswitches;
+        if f.pairs > 0 {
+            ui.label(format!(
+                "Footswitches: {} reached, {} merged, {} late. Second foot: {:+.1} ms mean, {:.1} ms sd.",
+                f.pairs,
+                f.merged.len(),
+                f.late.len(),
+                f.second.mean,
+                f.second.sd,
+            ));
+        }
+        finding(
+            ui,
+            "Footswitches merged (the panel never let go)",
+            f.merged.iter().map(|m| m.0),
+        );
+        finding(ui, "Footswitches late", f.late.iter().map(|m| m.0));
+        finding(
+            ui,
+            &format!("Pressed again within {QUICK_MS:.0} ms of a release"),
+            r.quick.iter().map(|q| q.0),
+        );
+        finding(
+            ui,
+            "Presses nothing asked for",
+            r.ghosts.iter().map(|g| g.0),
+        );
+        finding(ui, "Holds dropped", r.dropped_holds.iter().map(|h| h.0));
+        if f.merged.is_empty()
+            && f.late.is_empty()
+            && r.quick.is_empty()
+            && r.ghosts.is_empty()
+            && r.dropped_holds.is_empty()
+        {
+            ui.label("Nothing.");
+        }
+    }
+}
+
+/// A count, and which panels it was on; nothing if there were none.
+fn finding(ui: &mut egui::Ui, what: &str, panels: impl Iterator<Item = u8>) {
+    let mut counts = [0u32; 9];
+    for p in panels {
+        counts[usize::from(p)] += 1;
+    }
+    let total: u32 = counts.iter().sum();
+    if total == 0 {
+        return;
+    }
+    let each: Vec<String> = NAMES
+        .iter()
+        .zip(counts)
+        .filter(|(_, n)| *n > 0)
+        .map(|(name, n)| format!("{name} {n}"))
+        .collect();
+    ui.label(format!("{what}: {total} ({})", each.join(", ")));
+}
+
+fn histogram(ui: &mut egui::Ui, bins: &[u32; BINS]) {
+    let (rect, _) = ui.allocate_exact_size(vec2(BINS as f32 * 9.0, 28.0), Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, 2.0, ui.visuals().extreme_bg_color);
+    let tallest = bins.iter().copied().max().unwrap_or(0).max(1) as f32;
+    for (i, &n) in bins.iter().enumerate() {
+        let left = rect.left() + i as f32 * 9.0;
+        let top = rect.bottom() - n as f32 / tallest * rect.height();
+        painter.rect_filled(
+            egui::Rect::from_min_max(pos2(left + 1.0, top), pos2(left + 8.0, rect.bottom())),
+            0.0,
+            ui.visuals().text_color(),
+        );
+    }
+    painter.vline(
+        rect.center().x,
+        rect.y_range(),
+        egui::Stroke::new(1.0, ui.visuals().warn_fg_color),
+    );
 }
 
 /// A drop-down over `all`'s values and names.

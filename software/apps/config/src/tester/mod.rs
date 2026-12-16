@@ -1,6 +1,7 @@
 //! The Tester page (`docs/TESTER.md`): the timing core (one host clock, audio
 //! output with a song clock, timestamped pad reports, `--timing-test`), and on
-//! it the free loop, calibration and play.
+//! it the free loop, calibration, play, and each run's
+//! log and report.
 //!
 //! Parts are adapted from DeadSync (GPL-3.0), commit `bacdc3e37`; each file
 //! says which.
@@ -13,7 +14,11 @@ pub mod clock;
 pub mod input;
 pub mod judge;
 pub mod patterns;
+#[cfg(target_os = "macos")]
+pub mod report;
 pub mod rng;
+#[cfg(target_os = "macos")]
+pub mod session;
 pub mod synth;
 pub mod timing_test;
 

@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use super::beats::{self, CALIBRATION_MAX_SD, CALIBRATION_STEPS, COUNT_IN, Stats, Tap};
 use super::engine::{self, DeviceDesc, Engine, PlaySetup};
 use super::play::{PlaySettings, Results};
+use super::report::report;
+use super::session::{self, Info, Outcome};
 use super::synth::{Mix, Sound};
 
 /// What the page remembers on this computer.
@@ -61,6 +63,8 @@ pub struct TesterPage {
     /// There are simulated pads, so the autoplayer is offered.
     sim: bool,
     results: Option<Results>,
+    /// The run being played: what was asked, and each pad's config then.
+    run: Option<(Info, Vec<(u8, String)>)>,
     /// A finished calibration waiting to be used or dropped.
     result: Option<Calibrated>,
     /// The pad whose steps count, or every pad's.
@@ -92,10 +96,37 @@ impl TesterPage {
         // A run's figures outlast it, however it ended.
         if let Some(engine) = &self.engine {
             let st = engine.state();
-            if let Some(play) = &st.play {
+            if let Some(play) = &st.play
+                && let Some((info, pads)) = self.run.take()
+            {
+                let f = st.faults;
+                let outcome = Outcome {
+                    complete: play.judge.finished(),
+                    no_host_time: f.no_host_time,
+                    audio_skips: f.skips,
+                    clock_jumps: f.jumps,
+                    audio_times_lost: f.anchors_lost,
+                    pad_changes_missed: f.missed_reports,
+                    error: st.error.clone(),
+                };
+                let saved = session::folder()
+                    .ok_or_else(|| "no folder to keep it in".to_owned())
+                    .and_then(|base| {
+                        session::save(
+                            &base,
+                            &info,
+                            &outcome,
+                            &pads,
+                            &play.judge,
+                            &play.edges,
+                            &play.readings,
+                        )
+                    });
                 self.results = Some(Results {
                     judge: play.judge.clone(),
-                    faults: st.faults,
+                    faults: f,
+                    report: report(&play.judge, &play.edges),
+                    saved,
                 });
                 self.error = st.error.clone();
             }
@@ -113,11 +144,27 @@ impl TesterPage {
     }
 
     /// A new chart, from the settings.
-    fn start_chart(&mut self, ctx: &egui::Context, device: &DeviceDesc) {
+    fn start_chart(&mut self, ctx: &egui::Context, device: &DeviceDesc, pads: &[Pad]) {
         self.stop();
         let offset = self.offset(device);
         let s = &mut self.settings;
-        let setup = s.play.setup(s.bpm, offset, self.pad.clone(), self.sim);
+        let chosen: Vec<Pad> = pads
+            .iter()
+            .filter(|p| {
+                self.pad
+                    .as_deref()
+                    .is_none_or(|serial| p.usb_serial() == Some(serial))
+            })
+            .cloned()
+            .collect();
+        let files = chosen.iter().filter_map(session::pad_file).collect();
+        let setup = s
+            .play
+            .setup(s.bpm, offset, self.pad.clone(), self.sim, chosen);
+        let info = s
+            .play
+            .info(s.bpm, offset, s.visual_offset, device, self.sim);
+        self.run = Some((info, files));
         self.results = None;
         self.launch(ctx, self.settings.sound, Some(setup), false);
     }
@@ -172,6 +219,25 @@ impl TesterPage {
             ui.colored_label(ui.visuals().error_fg_color, e);
         }
         ui.add_space(12.0);
+        let results = self
+            .results
+            .take()
+            .filter(|_| self.settings.playing && self.engine.is_none());
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| self.below(ui, &device, pads));
+            if let Some(results) = &results {
+                ui.add_space(40.0);
+                ui.vertical(|ui| results.show(ui));
+            }
+        });
+        // Kept, unless a new run has just begun.
+        if self.engine.is_none() || !self.settings.playing {
+            self.results = self.results.take().or(results);
+        }
+    }
+
+    /// The chart's settings, the offsets and the loop.
+    fn below(&mut self, ui: &mut egui::Ui, device: &DeviceDesc, pads: &[Pad]) {
         if self.settings.playing && !self.calibrating {
             ui.add_space(12.0);
             self.settings.play.controls(ui, self.sim);
@@ -179,20 +245,14 @@ impl TesterPage {
                 .add(egui::Button::new("Start").min_size(vec2(80.0, 28.0)))
                 .clicked()
             {
-                self.start_chart(ui.ctx(), &device);
+                self.start_chart(ui.ctx(), device, pads);
                 return;
             }
         }
         ui.add_space(12.0);
-        self.offsets(ui, &device);
+        self.offsets(ui, device);
         ui.add_space(12.0);
-        if let Some(results) = &self.results
-            && self.settings.playing
-            && self.engine.is_none()
-        {
-            results.show(ui);
-        }
-        self.run(ui, &device);
+        self.run(ui, device);
     }
 
     /// The chart being played.

@@ -238,7 +238,11 @@ DeadSync integration (the user, 2026-10-23): `docs/TIMESTAMPED_INPUT.md`.
   Crossovers, run lengths, gallop spacing and centre brackets changed the same
   day after the user looked at the charts. **To revisit later:** how each
   pattern avoids unwanted movements (`docs/TESTER.md`).
-  **NEXT: phase 4, runs** (session log, report, footswitch diagnosis).
+  **Phase 4, runs, built 2026-12-16:** each run saved to a folder (presses,
+  judgements, sensor readings, pad config) with a per-arrow report and
+  footswitch diagnosis. No dip floor in it: USB doesn't carry it.
+  **NEXT: phase 5, suggester and A/B.** Its rules need runs from a real pad to
+  tune.
 - **Config app, NEXT (the user, 2026-12-16), one session each:**
   1. ~~**Apply now, save later**~~ **Built 2026-12-16** (USB protocol 4:
      apply config 0x13, save config 0x14; `docs/HOST_SOFTWARE.md` → "Config

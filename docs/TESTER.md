@@ -2,7 +2,8 @@
 
 **Status: planned 2026-12-16; phase 1 (timing core) built, run on a pad with
 presses 2026-12-16. Phases 2 (free loop, calibration) and 3 (play) built
-2026-12-16, neither yet tried with steps on a pad.** A "Tester" page in
+2026-12-16, and phase 4 (runs) the same day, none yet tried with steps on a
+pad.** A "Tester" page in
 `software/apps/config` for dialling a pad in: generated music at any BPM,
 generated patterns, judgements, timing statistics, footswitch and re-press
 diagnosis, suggested config values and A/B comparisons.
@@ -88,7 +89,7 @@ In `software/apps/config/src/tester/`:
 | `chart.rs`, `patterns.rs` | Notes, seeded generators that assign the expected foot |
 | `judge.rs` | Windows and matching, from `deadsync-rules` (`timing.rs`, `judgment.rs`) |
 | `notefield.rs`, `padview.rs` | Drawing |
-| `session.rs` | `session.yaml` (settings, seed, config, offsets, device), `presses.csv`, `judgements.csv`, `telemetry.csv` (dip floor on) |
+| `session.rs` | A run's folder: `session.yaml`, `pad-P*.yaml`, `presses.csv`, `judgements.csv`, `telemetry.csv` |
 | `report.rs` | Counts, offset histograms per arrow, quick re-presses, merged or late footswitches, ghost presses, dropped holds |
 | `suggest.rs` | Rules with their evidence and a config diff |
 | `ab.rs` | Same seeded chart in alternating blocks, config switched in a gap with no notes, original restored |
@@ -151,6 +152,27 @@ happens only after a run.
   10 ± 5 ms coming back from the judge on every pattern), a silent autoplayer
   run on the real output (32 notes, 31 Fantastic+, no faults), and screenshots.
   **Not checked:** a run by ear and eye, or with real steps.
+
+## Runs as built (phase 4, 2026-12-16)
+
+- **Every chart run is saved,** stopped ones too (`complete: false`), in a
+  folder of its own named by UTC time under the app's storage (on macOS
+  `~/Library/Application Support/KrakenPad-Config/sessions/`). Nothing is
+  deleted. The free loop isn't logged.
+  - `session.yaml`: chart settings and seed, windows, offsets, output device,
+    autoplay, and the timing faults.
+  - `pad-P1.yaml`: the pad's config and groups, in a file the app can load.
+  - `presses.csv`, `judgements.csv`: on the judge's clock, ms.
+  - `telemetry.csv`: each panel's raw values, tares and pressed bits, about
+    every 9 ms. **No dip floor:** the USB stream doesn't carry it
+    (`RS485_PROTOCOL.md`); it needs a master firmware and protocol change.
+- **Report:** counts, then each arrow's mean, sd, misses and histogram, and:
+  footswitches **merged** (second foot missed with the panel held all the way)
+  or **late** (more than 20 ms behind the run's mean, a first guess), presses
+  **within 30 ms of a release**, presses nothing asked for, dropped holds.
+- **Checked 2026-12-16:** unit tests (a clean run flags nothing; a merged
+  footswitch and a bounce are flagged) and an autoplayer run in the app, its
+  folder and screen looked over.
 
 ## Phases, one session each
 
