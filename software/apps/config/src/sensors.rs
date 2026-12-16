@@ -9,7 +9,7 @@ use krakenpad::{
     CAL_MAX, GROUP_NAME_LEN, MAX_GROUPS, NUM_CHANNELS, NUM_PANELS, Pad, PadConfig, PadSnapshot,
 };
 
-use crate::groups::{self, CHANNEL_NAMES, DRAW_ORDER, Edit, Group, Sensors, Spread};
+use crate::groups::{self, CHANNEL_NAMES, DRAW_ORDER, Edit, Group, Sensors, Spread, Use};
 use crate::overview::NAMES;
 
 const CELL_W: f32 = 112.0;
@@ -201,6 +201,7 @@ impl SensorsPage {
         let mut edit: Option<(Sensors, Change)> = None;
         let groups_on_pad = pad.sensor_groups();
         let mut new_groups = None;
+        let mut new_use = None;
 
         ui.horizontal(|ui| {
             ui.label("Editing");
@@ -215,6 +216,25 @@ impl SensorsPage {
             if pads.len() > 1 {
                 ui.checkbox(&mut self.every_pad, "Apply edits to every pad");
             }
+            ui.add_space(16.0);
+            ui.add_enabled_ui(self.selection != 0, |ui| {
+                ui.label("Selected sensors:");
+                let now = groups::common_use(&config, self.selection);
+                for (to, label, tip) in [
+                    (Use::On, "On", "Fitted and used for presses"),
+                    (
+                        Use::Off,
+                        "Off",
+                        "Fitted and still read, but ignored for presses",
+                    ),
+                    (Use::NotFitted, "No sensor", "Nothing on the connector"),
+                ] {
+                    let b = egui::Button::selectable(now == Some(to), label);
+                    if ui.add(b).on_hover_text(tip).clicked() {
+                        new_use = Some(to);
+                    }
+                }
+            });
             if let Some(e) = &self.error {
                 ui.colored_label(ui.visuals().error_fg_color, e);
             }
@@ -347,6 +367,20 @@ impl SensorsPage {
                     new_groups = Some(list);
                 }
             });
+
+        if let Some(to) = new_use {
+            self.error = None;
+            for p in pads
+                .iter()
+                .filter(|p| self.every_pad || p.player() == target)
+            {
+                let Some(mut c) = p.config() else { continue };
+                groups::set_use(&mut c, self.selection, to);
+                if let Err(err) = p.queue_config(&c) {
+                    self.error = Some(format!("P{}: {err}", p.player() + 1));
+                }
+            }
+        }
 
         // A save of a few milliseconds, on a click: fine on the UI thread.
         if let Some(list) = new_groups {
@@ -525,12 +559,19 @@ fn panel_cell(
     if title_resp.clicked() {
         picked = Some(groups::panel(p));
     }
+    let dead = config.is_some_and(|c| !c.panels[p].channels.iter().any(|c| c.detects_presses()));
     painter.text(
         title.center(),
         Align2::CENTER_CENTER,
-        NAMES[p],
+        if dead {
+            format!("{} (can't press)", NAMES[p])
+        } else {
+            NAMES[p].to_string()
+        },
         FontId::proportional(14.0),
-        if title_resp.hovered() {
+        if dead {
+            v.warn_fg_color
+        } else if title_resp.hovered() {
             v.strong_text_color()
         } else {
             v.text_color()
@@ -561,7 +602,8 @@ fn panel_cell(
         let x = left + i as f32 * (BAR_W + 6.0);
         let bar = Rect::from_min_max(Pos2::new(x, top), Pos2::new(x + BAR_W, bottom));
         let c = config.map(|c| c.panels[p].channels[ch]);
-        let populated = c.is_none_or(|c| c.populated);
+        let used = c.map_or(Use::On, Use::of);
+        let populated = used != Use::NotFitted;
         let value = cal.and_then(|v| v[ch]).unwrap_or(0).max(0) as f32;
         let pressed = sample.is_some_and(|x| x.pressed >> ch & 1 != 0);
 
@@ -587,6 +629,13 @@ fn panel_cell(
                 );
             }
         }
+        if used == Use::Off {
+            // Struck through: still live, but no press comes from it.
+            painter.line_segment(
+                [bar.left_bottom(), bar.right_top()],
+                Stroke::new(2.0, v.warn_fg_color),
+            );
+        }
         if highlight & groups::sensor(p, ch) != 0 {
             painter.rect_stroke(
                 bar.expand(2.0),
@@ -600,10 +649,10 @@ fn panel_cell(
             Align2::CENTER_CENTER,
             CHANNEL_NAMES[ch],
             FontId::proportional(11.0),
-            if populated {
-                v.text_color()
-            } else {
-                v.weak_text_color()
+            match used {
+                Use::On => v.text_color(),
+                Use::Off => v.warn_fg_color,
+                Use::NotFitted => v.weak_text_color(),
             },
         );
 
@@ -616,8 +665,14 @@ fn panel_cell(
             )
             .on_hover_ui(|ui| {
                 ui.strong(format!("{} {}", NAMES[p], CHANNEL_NAMES[ch]));
-                if !populated {
-                    ui.label("Not populated: no sensor fitted, per the config");
+                match used {
+                    Use::On => {}
+                    Use::Off => {
+                        ui.label("Off: read, but ignored for presses");
+                    }
+                    Use::NotFitted => {
+                        ui.label("No sensor fitted, per the config");
+                    }
                 }
                 match (sample, cal.and_then(|v| v[ch])) {
                     (Some(x), Some(cv)) => {

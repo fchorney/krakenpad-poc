@@ -396,7 +396,7 @@ mod tests {
     }
 
     #[test]
-    fn queued_configs_coalesce_into_one_write() {
+    fn queued_configs_apply_at_once_and_save_once() {
         let bus = FakeBus::new();
         bus.plug("a", FakeMaster::default());
         let ctx = context(&bus);
@@ -410,11 +410,19 @@ mod tests {
             assert!(pad.config_pending());
         }
         std::thread::sleep(Duration::from_millis(300));
-        assert_eq!(bus.with("a", |m| m.config_writes), 0, "written too soon");
+        assert_eq!(bus.with("a", |m| PadConfig::from_bytes(&m.config)), Some(c));
+        let applies = bus.with("a", |m| m.config_applies);
+        assert!(
+            (1..=2).contains(&applies),
+            "{applies} applies for one burst"
+        );
+        assert_eq!(bus.with("a", |m| m.config_writes), 0, "saved too soon");
+        assert!(pad.config_pending());
+        assert!(pad.info().unsaved_edits);
         until(&ctx, |e| *e == Event::ConfigSaved { player: 0 });
         assert_eq!(bus.with("a", |m| m.config_writes), 1);
-        assert_eq!(bus.with("a", |m| PadConfig::from_bytes(&m.config)), Some(c));
         assert!(!pad.config_pending());
+        assert!(!pad.info().unsaved_edits);
         assert_eq!(pad.config(), Some(c));
 
         // One the master would refuse is refused at once.
@@ -429,7 +437,7 @@ mod tests {
     }
 
     #[test]
-    fn flush_writes_a_queued_config_now_and_only_once() {
+    fn flush_saves_a_queued_config_now_and_only_once() {
         let bus = FakeBus::new();
         bus.plug("a", FakeMaster::default());
         let ctx = context(&bus);
@@ -440,15 +448,16 @@ mod tests {
         pad.queue_config(&c).unwrap();
         pad.flush_config().unwrap();
         assert_eq!(bus.with("a", |m| m.config_writes), 1);
+        assert_eq!(bus.with("a", |m| PadConfig::from_bytes(&m.config)), Some(c));
         assert!(!pad.config_pending());
         std::thread::sleep(Duration::from_millis(1300));
-        assert_eq!(bus.with("a", |m| m.config_writes), 1, "written twice");
+        assert_eq!(bus.with("a", |m| m.config_writes), 1, "saved twice");
         pad.flush_config().unwrap();
         assert_eq!(bus.with("a", |m| m.config_writes), 1);
     }
 
     #[test]
-    fn a_failed_queued_write_is_reported_and_config_reverts() {
+    fn a_failed_queued_edit_is_reported_and_config_reverts() {
         let bus = FakeBus::new();
         bus.plug("a", FakeMaster::default());
         let ctx = context(&bus);
@@ -456,13 +465,11 @@ mod tests {
         let pad = ctx.pad(0).unwrap();
         let mut c = PadConfig::default();
         c.panels[4].channels[3].press = 999;
-        pad.queue_config(&c).unwrap();
         bus.unplug("a");
+        pad.queue_config(&c).unwrap();
         until(&ctx, |e| *e == Event::ConfigSaveFailed { player: 0 });
-        assert_eq!(
-            pad.last_config_error(),
-            Some(crate::error::Error::Disconnected)
-        );
+        // Disconnected, or the write's own error if the reader hasn't noticed.
+        assert!(pad.last_config_error().is_some());
         assert_eq!(pad.config(), Some(PadConfig::default()));
         assert!(!pad.config_pending());
     }

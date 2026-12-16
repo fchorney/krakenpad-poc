@@ -373,13 +373,13 @@ mod tests {
     #[test]
     fn device_info_layout() {
         let m = [
-            0x01, 3, 1, 64, 0, 0x00, 0x04, 0, 1, 0, 0x78, 0x56, 0x34, 0x12, 1, 2, 0x09, 0xFF, 0x01,
+            0x01, 4, 1, 64, 0, 0x00, 0x04, 0, 1, 0, 0x78, 0x56, 0x34, 0x12, 1, 2, 0x09, 0xFF, 0x01,
             0, 8,
         ];
         let d = DeviceInfo::parse(&m).unwrap();
         assert_eq!(
             (d.protocol_version, d.usb_speed, d.firmware_version),
-            (3, UsbSpeed::High, (0, 1, 0))
+            (4, UsbSpeed::High, (0, 1, 0))
         );
         assert_eq!((d.in_packet, d.out_packet), (64, 1024));
         assert_eq!(d.build_tag, 0x12345678);

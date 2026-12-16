@@ -17,8 +17,8 @@ pub(crate) const USAGE: u16 = 0x0001;
 /// The protocol version this SDK speaks (device info byte 1). Version 2
 /// (2026-10-21): a two-byte payload length, and OUT packets sized by the
 /// negotiated USB speed. Version 3 (2026-10-22): each panel's tares in the
-/// FSR stream.
-pub(crate) const PROTOCOL_VERSION: u8 = 3;
+/// FSR stream. Version 4 (2026-12-16): apply config and save config.
+pub(crate) const PROTOCOL_VERSION: u8 = 4;
 /// Packets from the master: 64 bytes at both speeds.
 pub(crate) const IN_PACKET: usize = 64;
 /// Packets to the master are 1024 bytes at High Speed and 64 at Full Speed.
@@ -54,6 +54,8 @@ pub(crate) mod cmd {
     pub const CLOCK_PROBE: u8 = 0x10;
     pub const GET_GROUPS: u8 = 0x11;
     pub const SET_GROUPS: u8 = 0x12;
+    pub const APPLY_CONFIG: u8 = 0x13;
+    pub const SAVE_CONFIG: u8 = 0x14;
 }
 
 /// A command that can't be answered in its own format: `[0x7F, code, reason]`.

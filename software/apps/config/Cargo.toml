@@ -12,3 +12,5 @@ krakenpad = { path = "../../sdk", features = ["sim"] }
 # The latest release when the app was started (2026-10-27), pinned exactly
 # (docs/HOST_SOFTWARE.md → versions).
 eframe = { version = "=0.37.0", features = ["persistence"] }
+# termination: SIGTERM and SIGHUP as well as Ctrl-C.
+ctrlc = { version = "3.5.4", features = ["termination"] }

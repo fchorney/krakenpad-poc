@@ -62,7 +62,7 @@ PRODUCT = "KrakenPad"
 VENDOR_PAGE, VENDOR_USAGE = 0xFF00, 0x0001
 PANEL_NAME = ["UL", "U", "UR", "L", "C", "R", "DL", "D", "DR"]
 
-PROTOCOL = 3                   # 3: tares in the FSR stream (2026-10-22)
+PROTOCOL = 4                   # 4: apply config, save config (2026-12-16)
 HEADER = 5
 IN_PACKET = 64                 # master -> host, both speeds
 SPEED = {0: "Full Speed (12 Mbit/s)", 1: "High Speed (480 Mbit/s)"}
@@ -73,6 +73,7 @@ DEVICE_INFO, GET_CONFIG, SET_CONFIG, PAD_STATUS = 0x01, 0x02, 0x03, 0x04
 STREAM_CTL, RESET_CONFIG, RESET_ANIMATIONS, LED_FRAME = 0x05, 0x06, 0x07, 0x08
 UNDERGLOW, LED_MODE, SELF_TEST, ZERO_COUNTERS = 0x09, 0x0A, 0x0B, 0x0C
 PASSTHROUGH, BUS_FRAME, REBOOT_BOOTLOADER, CLOCK_PROBE = 0x0D, 0x0E, 0x0F, 0x10
+APPLY_CONFIG, SAVE_CONFIG = 0x13, 0x14
 RESP_ERROR = 0x7F
 ERRORS = {1: "unknown command", 2: "bad length", 3: "busy / not now", 4: "not supported yet"}
 EVT_PRESENCE, EVT_CONFIG_RESULT, EVT_CONFIG_RESET, EVT_BUS_FRAME = 0x81, 0x82, 0x83, 0x84
@@ -296,7 +297,7 @@ def get_config(pad):
     return parse_config(m[2:])
 
 
-def set_config(pad, panels):
+def set_config(pad, panels, save=True):
     results = {}
 
     def collect(kind, msg):
@@ -304,12 +305,16 @@ def set_config(pad, panels):
             results[msg[1]] = msg[2]
         print_other(kind, msg)
 
-    m = pad.command(SET_CONFIG, bytes([CONFIG_VERSION]) + build_config(panels), on_other=collect)
+    m = pad.command(SET_CONFIG if save else APPLY_CONFIG,
+                    bytes([CONFIG_VERSION]) + build_config(panels), on_other=collect)
     if m[1] == 1:
         raise PadError("master rejected the config version")
     if m[1] == 2:
         raise PadError(f"invalid value: panel {m[2]} channel {m[3]}")
-    print("saved" if m[1] == 0 else "!! pushed, but the SAVE FAILED (EEPROM read-back)")
+    if save:
+        print("saved" if m[1] == 0 else "!! pushed, but the SAVE FAILED (EEPROM read-back)")
+    else:
+        print("applied, not saved (`save` keeps it)")
     wait_config_results(pad, results)
 
 
@@ -341,7 +346,7 @@ def cmd_info(pad, a):
     print(f"firmware {m[7]}.{m[8]}.{m[9]}, build {u32(m, 10):08X}")
     print(f"config version {m[14]}, player ID {m[15]} (P{m[15] + 1})")
     print("flags:", ", ".join(n for b, n in [(1, "config was reset at boot"), (2, "stream on"),
-                                             (4, "passthrough"), (8, "unsaved console edits")]
+                                             (4, "passthrough"), (8, "unsaved edits")]
                               if flags & b) or "none")
     print("panels answering:", " ".join(PANEL_NAME[p] for p in range(9) if present >> p & 1) or "none")
     term = TERMINATION.get(m[19], m[19])
@@ -362,7 +367,7 @@ def cmd_set(pad, a):
     for c in range(4):
         if a.ch is None or a.ch == c:
             panels[a.panel][c] = (a.press, a.rel, panels[a.panel][c][2])
-    set_config(pad, panels)
+    set_config(pad, panels, save=not a.no_save)
 
 
 def cmd_flags(pad, a):
@@ -370,6 +375,11 @@ def cmd_flags(pad, a):
     pr, rl, _ = panels[a.panel][a.ch]
     panels[a.panel][a.ch] = (pr, rl, (1 if a.pop else 0) | (2 if a.en else 0))
     set_config(pad, panels)
+
+
+def cmd_save(pad, a):
+    m = pad.command(SAVE_CONFIG)
+    print("saved" if m[1] == 0 else "!! SAVE FAILED")
 
 
 def cmd_reset_config(pad, a):
@@ -644,6 +654,7 @@ def main():
     s.add_argument("press", type=int)
     s.add_argument("rel", type=int)
     s.add_argument("ch", type=int, nargs="?", choices=range(4))
+    s.add_argument("--no-save", action="store_true", help="apply only; `save` keeps it")
     s.set_defaults(fn=cmd_set)
     s = sub.add_parser("flags")
     s.add_argument("panel", type=int, choices=range(9))
@@ -651,6 +662,7 @@ def main():
     s.add_argument("pop", type=int, choices=(0, 1))
     s.add_argument("en", type=int, choices=(0, 1))
     s.set_defaults(fn=cmd_flags)
+    sub.add_parser("save").set_defaults(fn=cmd_save)
     s = sub.add_parser("reset-config")
     s.add_argument("--yes", action="store_true")
     s.set_defaults(fn=cmd_reset_config)

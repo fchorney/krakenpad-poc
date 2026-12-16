@@ -1,6 +1,6 @@
 //! The window: a sidebar of sections, and the chosen section beside it.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use eframe::egui::{self, RichText};
@@ -44,6 +44,29 @@ pub struct App {
     screenshot: Option<String>,
 }
 
+/// Saves every pad's queued edits, before the program goes.
+fn save_pending(sdk: &krakenpad::Context) {
+    for pad in sdk.pads() {
+        if let Err(err) = pad.flush_config() {
+            eprintln!("P{}: config not saved: {err}", pad.player() + 1);
+        }
+    }
+}
+
+/// Ctrl-C, `kill` and a closed terminal skip `on_exit`, so they save from the
+/// signal's own thread and quit: the window may not be drawing to do it.
+fn save_on_signal(sdk: Weak<krakenpad::Context>) {
+    let handler = move || {
+        if let Some(sdk) = sdk.upgrade() {
+            save_pending(&sdk);
+        }
+        std::process::exit(130);
+    };
+    if let Err(err) = ctrlc::set_handler(handler) {
+        eprintln!("Ctrl-C will quit without saving pending edits: {err}");
+    }
+}
+
 impl App {
     pub fn new(
         cc: &eframe::CreationContext<'_>,
@@ -54,6 +77,7 @@ impl App {
         let sdk = sdk.map(Arc::new).map_err(|e| e.to_string());
         if let Ok(sdk) = &sdk {
             worker::spawn(Arc::downgrade(sdk), shared.clone(), cc.egui_ctx.clone());
+            save_on_signal(Arc::downgrade(sdk));
         }
         App {
             sdk,
@@ -84,9 +108,7 @@ impl eframe::App for App {
     /// An edit queued in the last second would otherwise be lost.
     fn on_exit(&mut self) {
         if let Ok(sdk) = &self.sdk {
-            for pad in sdk.pads() {
-                let _ = pad.flush_config();
-            }
+            save_pending(sdk);
         }
     }
 

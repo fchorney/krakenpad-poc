@@ -31,8 +31,11 @@ pub(crate) struct FakeMaster {
     /// Stop answering commands.
     pub silent: bool,
     pub led_frames: usize,
-    /// Set config commands that were saved.
+    /// Saves: Set config, and Save config with something to save.
     pub config_writes: usize,
+    /// Apply config commands taken.
+    pub config_applies: usize,
+    pub unsaved: bool,
     // Internal; visible only so tests can write `..Default::default()`.
     pub config: [u8; BLOCK_LEN],
     pub groups: [u8; GROUPS_LEN],
@@ -57,6 +60,8 @@ impl Default for FakeMaster {
             silent: false,
             led_frames: 0,
             config_writes: 0,
+            config_applies: 0,
+            unsaved: false,
             config: PadConfig::default().to_bytes(),
             groups: [0; GROUPS_LEN],
             host_seen: false,
@@ -100,7 +105,7 @@ impl FakeMaster {
         r.extend([
             CONFIG_VERSION,
             player,
-            self.was_reset as u8 | (self.stream_on as u8) << 1,
+            self.was_reset as u8 | (self.stream_on as u8) << 1 | (self.unsaved as u8) << 3,
         ]);
         r.extend(self.present.to_le_bytes());
         // The switch is on DR (8), last in chain order: terminated while it
@@ -166,7 +171,15 @@ impl FakeMaster {
         let r: Vec<u8> = match code {
             cmd::DEVICE_INFO => self.device_info(self.player),
             cmd::GET_CONFIG => [&[code, CONFIG_VERSION][..], &self.config].concat(),
-            cmd::SET_CONFIG => return self.set_config(txn, &m[1..]),
+            cmd::SET_CONFIG | cmd::APPLY_CONFIG => return self.set_config(txn, code, &m[1..]),
+            cmd::SAVE_CONFIG => {
+                if self.unsaved || self.was_reset {
+                    self.config_writes += 1;
+                    self.unsaved = false;
+                    self.was_reset = false;
+                }
+                vec![code, 0]
+            }
             cmd::PAD_STATUS => {
                 let mut r = vec![code];
                 for i in 0..9 {
@@ -193,6 +206,7 @@ impl FakeMaster {
             cmd::RESET_CONFIG => {
                 self.config = PadConfig::default().to_bytes();
                 self.was_reset = false;
+                self.unsaved = false;
                 vec![code, 0]
             }
             cmd::LED_FRAME if m.len() == 1 + 675 => {
@@ -222,32 +236,45 @@ impl FakeMaster {
         }
     }
 
-    fn set_config(&mut self, txn: u8, a: &[u8]) {
+    /// Set config, or Apply config, which saves nothing and tells only the
+    /// panels whose values changed.
+    fn set_config(&mut self, txn: u8, code: u8, a: &[u8]) {
         if a.first() != Some(&CONFIG_VERSION) {
-            return self.send(KIND_RESP, txn, &[cmd::SET_CONFIG, 1]);
+            return self.send(KIND_RESP, txn, &[code, 1]);
         }
         if a.len() != 1 + BLOCK_LEN {
-            return self.send(KIND_RESP, txn, &[RESP_ERROR, cmd::SET_CONFIG, 2]);
+            return self.send(KIND_RESP, txn, &[RESP_ERROR, code, 2]);
         }
         for p in 0..9 {
             let bad = PanelConfig::from_bytes(&a[1 + p * PANEL_LEN..])
                 .map(|pc| pc.channels.iter().position(|c| !c.is_valid()))
                 .unwrap_or(Some(0));
             if let Some(ch) = bad {
-                return self.send(KIND_RESP, txn, &[cmd::SET_CONFIG, 2, p as u8, ch as u8]);
+                return self.send(KIND_RESP, txn, &[code, 2, p as u8, ch as u8]);
             }
         }
-        self.config.copy_from_slice(&a[1..]);
-        self.config_writes += 1;
-        self.was_reset = false;
+        let apply = code == cmd::APPLY_CONFIG;
+        let panel = |block: &[u8], p: usize| block[p * PANEL_LEN..(p + 1) * PANEL_LEN].to_vec();
         // As the master: answering panels drop to waiting, then the response,
         // then each panel confirms once its push comes round.
-        let present: Vec<usize> = (0..9).filter(|i| self.present >> i & 1 != 0).collect();
-        for &p in &present {
+        let owed: Vec<usize> = (0..9)
+            .filter(|&p| self.present >> p & 1 != 0)
+            .filter(|&p| !apply || panel(&self.config, p) != panel(&a[1..], p))
+            .collect();
+        if apply {
+            self.config_applies += 1;
+            self.unsaved |= self.config[..] != a[1..];
+        } else {
+            self.config_writes += 1;
+            self.unsaved = false;
+            self.was_reset = false;
+        }
+        self.config.copy_from_slice(&a[1..]);
+        for &p in &owed {
             self.config_result(p, 1);
         }
-        self.send(KIND_RESP, txn, &[cmd::SET_CONFIG, 0]);
-        for &p in &present {
+        self.send(KIND_RESP, txn, &[code, 0]);
+        for &p in &owed {
             self.config_result(p, 0);
         }
     }

@@ -9,7 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use krakenpad::{Context, Event, NUM_CHANNELS, Pad, PadStatus};
+use krakenpad::{ConfigState, Context, Event, NUM_CHANNELS, Pad, PadStatus};
 
 use crate::groups::{self, CHANNEL_NAMES, DRAW_ORDER};
 use crate::overview::NAMES;
@@ -70,6 +70,16 @@ fn run(sdk: Weak<Context>, shared: Arc<Mutex<Shared>>, repaint: egui::Context) {
                 }
                 _ => {}
             }
+            // A dragged slider brings a result per panel per apply; only a
+            // rejection is worth a line then.
+            let routine = matches!(
+                e,
+                Event::ConfigResult {
+                    player,
+                    state: ConfigState::Waiting | ConfigState::Matches,
+                    ..
+                } if sdk.pad(player).is_some_and(|p| p.config_pending())
+            );
             let mut sh = shared.lock().unwrap();
             if let Event::PadDisconnected { player } = e {
                 sh.status.remove(&player);
@@ -79,7 +89,9 @@ fn run(sdk: Weak<Context>, shared: Arc<Mutex<Shared>>, repaint: egui::Context) {
                 sh.errors.insert(player, msg);
             }
             let t = started.elapsed().as_secs_f32();
-            sh.log.push((t, format!("{e:?}")));
+            if !routine {
+                sh.log.push((t, format!("{e:?}")));
+            }
             sh.log.extend(pulled.into_iter().map(|line| (t, line)));
             let excess = sh.log.len().saturating_sub(EVENT_LOG_LEN);
             sh.log.drain(..excess);
@@ -89,7 +101,7 @@ fn run(sdk: Weak<Context>, shared: Arc<Mutex<Shared>>, repaint: egui::Context) {
             for pad in sdk.pads() {
                 let player = pad.player();
                 // Device info refreshes the flags the window shows (config was
-                // reset, unsaved console edits); pad status the panel details.
+                // reset, unsaved edits); pad status the panel details.
                 let result = pad.device_info().and_then(|_| pad.pad_status());
                 let mut sh = shared.lock().unwrap();
                 match result {
@@ -123,7 +135,7 @@ fn describe(pad: &Pad) -> Vec<String> {
             i.build_tag, i.config_version, i.usb_speed
         ),
         format!(
-            "{p} termination {:?}, config reset {}, unsaved console edits {}",
+            "{p} termination {:?}, config reset {}, unsaved edits {}",
             i.termination, i.config_was_reset, i.unsaved_edits
         ),
     ];

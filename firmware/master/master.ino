@@ -662,7 +662,7 @@ void printStatusReply(uint8_t addr, const uint8_t *p, uint8_t len) {
 constexpr uint16_t CFG_BLOCK_LEN = NUM_PANELS * KP_PANEL_CFG_LEN;   // 180
 constexpr uint32_t CFG_REPUSH_MS = 1000;
 uint8_t  cfg_block[CFG_BLOCK_LEN];
-bool     cfg_unsaved = false;      // edited since the last load or save
+bool     cfg_unsaved = false;      // edited (console or USB apply) since the last load or save
 bool     cfg_was_reset = false;    // no valid record at boot: defaults until saved
 uint16_t cfg_seq = 0;              // sequence number of the newest record
 int      cfg_slot = -1;            // slot holding it, -1 = none
@@ -877,6 +877,20 @@ bool cfgCommit() {
   bool ok = cfgSave();
   cfgChanged();
   return ok;
+}
+
+// USB Apply config: the copy changes and is pushed, nothing is saved. Only the
+// panels whose values differ are owed a 'W', so a slider dragged on one panel
+// doesn't spend poll slots on the other eight.
+void cfgApply(const uint8_t *block) {
+  for (int i = 0; i < NUM_PANELS; i++) {
+    const uint8_t *next = block + i * KP_PANEL_CFG_LEN;
+    if (memcmp(cfgPanel(i), next, KP_PANEL_CFG_LEN) == 0) continue;
+    memcpy(cfgPanel(i), next, KP_PANEL_CFG_LEN);
+    cfg_unsaved = true;
+    cfg_push_due[i] = true;
+    if (cfg_state[i] == CFG_MATCH) cfgSetState(i, CFG_WAITING);
+  }
 }
 
 // The first answering panel owed a 'W', or -1.
@@ -1573,7 +1587,9 @@ void passthroughService() {
 // a slow host loses telemetry, not responses. Events start with the host's
 // first command after USB configures, so a pad no program has opened doesn't
 // fill up with stale ones.
-constexpr uint8_t  VND_PROTOCOL = 3;   // 2: u16 length, OUT size by speed (2026-10-21); 3: tares in the FSR stream (2026-10-22)
+// 2: u16 length, OUT size by speed (2026-10-21); 3: tares in the FSR stream
+// (2026-10-22); 4: apply config and save config (2026-12-16).
+constexpr uint8_t  VND_PROTOCOL = 4;
 constexpr uint8_t  VND_HEADER = 5;
 constexpr uint16_t VND_PACKET = RAWHID_TX_SIZE;     // IN: 64
 constexpr uint16_t VND_PAYLOAD = VND_PACKET - VND_HEADER;   // 59
@@ -1586,7 +1602,8 @@ constexpr uint8_t  CMD_DEVICE_INFO = 0x01, CMD_GET_CONFIG = 0x02, CMD_SET_CONFIG
                    CMD_RESET_ANIMATIONS = 0x07, CMD_LED_FRAME = 0x08, CMD_UNDERGLOW = 0x09,
                    CMD_LED_MODE = 0x0A, CMD_SELF_TEST = 0x0B, CMD_ZERO_COUNTERS = 0x0C,
                    CMD_PASSTHROUGH = 0x0D, CMD_BUS_FRAME = 0x0E, CMD_REBOOT_BOOTLOADER = 0x0F,
-                   CMD_CLOCK_PROBE = 0x10, CMD_GET_GROUPS = 0x11, CMD_SET_GROUPS = 0x12;
+                   CMD_CLOCK_PROBE = 0x10, CMD_GET_GROUPS = 0x11, CMD_SET_GROUPS = 0x12,
+                   CMD_APPLY_CONFIG = 0x13, CMD_SAVE_CONFIG = 0x14;
 // The response to a command that can't be answered in its own format:
 // [RESP_ERROR, command code, reason].
 constexpr uint8_t  RESP_ERROR = 0x7F;
@@ -1759,6 +1776,22 @@ void vndPadStatus(uint8_t *r) {
   }
 }
 
+// The version u8 + 180-byte block of Set config and Apply config. False if it
+// was refused, with the response sent.
+bool vndCheckConfig(uint8_t txn, uint8_t *r, const uint8_t *a, uint16_t n) {
+  // Version before length: a newer, longer format gets "unknown version".
+  if (n >= 1 && a[0] != KP_CONFIG_VERSION) { r[1] = 1; vndRespond(txn, r, 2); return false; }
+  if (n != 1 + CFG_BLOCK_LEN) { vndError(txn, r[0], ERR_LENGTH); return false; }
+  for (int i = 0; i < NUM_PANELS; i++) {
+    int bad = kp_panel_cfg_bad_channel(a + 1 + i * KP_PANEL_CFG_LEN);
+    if (bad < 0) continue;
+    r[1] = 2; r[2] = PANEL_IDS[i]; r[3] = (uint8_t)bad;
+    vndRespond(txn, r, 4);
+    return false;
+  }
+  return true;
+}
+
 void vndCommand(uint8_t txn, const uint8_t *m, uint16_t len) {
   if (!len) { vnd_bad++; return; }
   uint8_t code = m[0];
@@ -1809,15 +1842,7 @@ void vndCommand(uint8_t txn, const uint8_t *m, uint16_t len) {
     case CMD_SET_CONFIG: {
       // Saved first, then pushed; each panel's outcome follows as a config
       // result event. Saving stalls this core: not during gameplay.
-      if (n >= 1 && a[0] != KP_CONFIG_VERSION) { r[1] = 1; vndRespond(txn, r, 2); break; }
-      if (n != 1 + CFG_BLOCK_LEN) { vndError(txn, code, ERR_LENGTH); break; }
-      for (int i = 0; i < NUM_PANELS; i++) {
-        int bad = kp_panel_cfg_bad_channel(a + 1 + i * KP_PANEL_CFG_LEN);
-        if (bad < 0) continue;
-        r[1] = 2; r[2] = PANEL_IDS[i]; r[3] = (uint8_t)bad;
-        vndRespond(txn, r, 4);
-        return;
-      }
+      if (!vndCheckConfig(txn, r, a, n)) break;
       memcpy(cfg_block, a + 1, CFG_BLOCK_LEN);
       r[1] = cfgCommit() ? 0 : 3;
       vndRespond(txn, r, 2);
@@ -1828,6 +1853,28 @@ void vndCommand(uint8_t txn, const uint8_t *m, uint16_t len) {
       Serial.println(" us)");
       break;
     }
+    case CMD_APPLY_CONFIG:
+      // Status as Set config. No EEPROM write, so nothing stalls; Save config
+      // (or the console's `save`) keeps it.
+      if (!vndCheckConfig(txn, r, a, n)) break;
+      cfgApply(a + 1);
+      r[1] = 0;
+      vndRespond(txn, r, 2);
+      break;
+    case CMD_SAVE_CONFIG:
+      // Status: 0 saved, 3 read-back failed. With nothing to save it writes
+      // nothing. Saving stalls this core: not during gameplay.
+      r[1] = 0;
+      if (cfg_unsaved || cfg_was_reset) {
+        r[1] = cfgSave() ? 0 : 3;
+        Serial.print(r[1] ? "# !! config save from USB FAILED (read-back mismatch)"
+                          : "# config from USB: saved");
+        Serial.print(" (save ");
+        Serial.print(cfg_save_us);
+        Serial.println(" us)");
+      }
+      vndRespond(txn, r, 2);
+      break;
     case CMD_PAD_STATUS:
       vndPadStatus(r + 1);
       vndRespond(txn, r, 1 + NUM_PANELS * 12);

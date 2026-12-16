@@ -39,13 +39,14 @@ pub enum Event {
     },
     /// A config from [`Pad::queue_config`](crate::Pad::queue_config) was
     /// saved on the master, which pushes it to the panels
-    /// ([`Event::ConfigResult`] per panel follows).
+    /// after being applied ([`Event::ConfigResult`] per changed panel).
     ConfigSaved {
         player: u8,
     },
-    /// A queued config couldn't be written;
+    /// A queued config couldn't be applied or saved;
     /// [`Pad::last_config_error`](crate::Pad::last_config_error) says why.
-    /// [`Pad::config`](crate::Pad::config) is back to the last one saved.
+    /// [`Pad::config`](crate::Pad::config) is what the master last took, which
+    /// it may not have saved.
     ConfigSaveFailed {
         player: u8,
     },

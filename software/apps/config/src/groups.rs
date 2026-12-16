@@ -94,6 +94,47 @@ pub fn spread(config: &PadConfig, s: Sensors) -> Option<Spread> {
     })
 }
 
+/// What a sensor is to its panel: the config's two flags as the three states
+/// that behave differently (`docs/PANEL_CONFIG.md`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Use {
+    /// Fitted and used for presses.
+    On,
+    /// Fitted and read, but ignored for presses.
+    Off,
+    /// Nothing on the connector.
+    NotFitted,
+}
+
+impl Use {
+    pub fn of(c: krakenpad::ChannelConfig) -> Use {
+        match (c.populated, c.enabled) {
+            (false, _) => Use::NotFitted,
+            (true, false) => Use::Off,
+            (true, true) => Use::On,
+        }
+    }
+}
+
+/// What every sensor of the set is, or None if they differ or the set is empty.
+pub fn common_use(config: &PadConfig, s: Sensors) -> Option<Use> {
+    let mut uses = iter(s).map(|(p, ch)| Use::of(config.panels[p].channels[ch]));
+    let first = uses.next()?;
+    uses.all(|u| u == first).then_some(first)
+}
+
+/// Sets every sensor of the set, fitted or not. Thresholds are kept.
+pub fn set_use(config: &mut PadConfig, s: Sensors, to: Use) {
+    for (p, ch) in iter(s) {
+        let c = &mut config.panels[p].channels[ch];
+        c.populated = to != Use::NotFitted;
+        // Not fitted leaves `enabled` alone: it means nothing there.
+        if to != Use::NotFitted {
+            c.enabled = to == Use::On;
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edit {
     /// Every sensor's press threshold to this, typed: a release in the way
@@ -215,6 +256,23 @@ mod tests {
             c.panels[4].channels[0].press - c.panels[1].channels[0].press,
             60
         );
+    }
+
+    #[test]
+    fn use_covers_unfitted_sensors_and_keeps_thresholds() {
+        let mut c = PadConfig::default();
+        c.panels[2].channels[0].press = 800;
+        set_use(&mut c, panel(2), Use::NotFitted);
+        assert_eq!(common_use(&c, panel(2)), Some(Use::NotFitted));
+        assert!(spread(&c, panel(2)).is_none());
+        set_use(&mut c, sensor(2, 0), Use::Off);
+        assert_eq!(common_use(&c, panel(2)), None, "mixed");
+        assert_eq!(common_use(&c, sensor(2, 0)), Some(Use::Off));
+        assert!(!c.panels[2].channels[0].detects_presses());
+        set_use(&mut c, panel(2), Use::On);
+        assert!(c.panels[2].channels.iter().all(|ch| ch.detects_presses()));
+        assert_eq!(c.panels[2].channels[0].press, 800);
+        assert_eq!(common_use(&c, 0), None);
     }
 
     #[test]

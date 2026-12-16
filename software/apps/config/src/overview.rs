@@ -26,6 +26,7 @@ pub fn show(ui: &mut egui::Ui, pads: &[Pad], shared: &Shared) {
             card(
                 ui,
                 &snap,
+                pad.config_pending(),
                 shared.status.get(&snap.player),
                 shared.errors.get(&snap.player),
             );
@@ -45,18 +46,25 @@ pub fn show(ui: &mut egui::Ui, pads: &[Pad], shared: &Shared) {
     });
 }
 
-fn card(ui: &mut egui::Ui, s: &PadSnapshot, status: Option<&PadStatus>, error: Option<&String>) {
+fn card(
+    ui: &mut egui::Ui,
+    s: &PadSnapshot,
+    saving: bool,
+    status: Option<&PadStatus>,
+    error: Option<&String>,
+) {
     egui::Frame::group(ui.style())
         .inner_margin(12.0)
         .show(ui, |ui| {
             // Top-down inside the frame: it would inherit the wrapping row.
-            ui.vertical(|ui| card_body(ui, s, status, error));
+            ui.vertical(|ui| card_body(ui, s, saving, status, error));
         });
 }
 
 fn card_body(
     ui: &mut egui::Ui,
     s: &PadSnapshot,
+    saving: bool,
     status: Option<&PadStatus>,
     error: Option<&String>,
 ) {
@@ -150,8 +158,9 @@ fn card_body(
             "The master found no saved config and runs on defaults: recalibrate",
         );
     }
-    if i.unsaved_edits {
-        ui.colored_label(warn, "Unsaved config edits from the master's console");
+    // While the app's own edits wait for their save, they are not news.
+    if i.unsaved_edits && !saving {
+        ui.colored_label(warn, "The master has unsaved config edits");
     }
     if i.passthrough {
         ui.colored_label(

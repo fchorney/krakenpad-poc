@@ -312,8 +312,8 @@ reset", unsaved console edits and bus passthrough. An event log sits below.
   (eframe's storage), not on the pad. Edits go through `queue_config`: the
   card says "Saving…" until the write lands, about a second after the last
   change, and the app flushes a pending one when it closes. Unpopulated
-  sensors are drawn empty and skipped by every edit. Not built: editing
-  `populated`/`enabled`, config files. ~~Inner/outer sensor shortcuts~~ (not
+  sensors are drawn empty and skipped by every edit. Not built: ~~editing
+  `populated`/`enabled`~~ (built 2026-12-16, below), config files. ~~Inner/outer sensor shortcuts~~ (not
   needed, saved groups cover it: 2026-12-16).
   - **Open question:** at the default 905/930 on a 0–1000 scale, both lines
     and both slider handles sit within the top 10%, almost on top of each
@@ -363,6 +363,28 @@ below:
   The user is happy with it (2026-12-16). **Resizing, horizontal especially,
   is left for the end**, once the layout has stopped changing.
 
+**Apply now, save later, built 2026-12-16** (master protocol 4, USB commands
+Apply config 0x13 and Save config 0x14). `queue_config` applies the latest
+edit at most every 50 ms, so the panels follow a slider as it moves, and saves
+once, 1 s after the last edit. `Pad::apply_config` and `Pad::save_config` do
+the two halves directly. The card says "Saving…" until the save lands. If the
+program dies in between, the master runs the edits unsaved and the Overview
+says so. Run in tests and in the simulator; not yet on the pad.
+
+**Quitting saves first (2026-12-16):** closing the window and Cmd-Q flush
+pending edits from the app's exit hook; Ctrl-C, SIGTERM and SIGHUP flush from
+a signal handler (the `ctrlc` crate). A crash, SIGKILL or the master losing
+power inside the second before a save still loses it.
+
+**Turning sensors on and off, built 2026-12-16.** "Selected sensors: On / Off
+/ No sensor", beside the pad buttons, acts on the selection (every pad, if that
+is checked) and saves like a threshold edit. On = `populated` and `enabled`;
+Off = fitted but not `enabled`; No sensor = not `populated`. An Off sensor
+keeps its live bar, struck through; a panel with nothing that can press says so
+beside its name. Thresholds are kept through both. Checked in the simulator
+only. Not built: the "reads like an empty socket" mismatch warning
+(`docs/PANEL_CONFIG.md`).
+
 **UI decisions** (the user, 2026-10-27):
 - **DECIDED: a sidebar of sections** (e.g. Overview, Sensors, Lights,
   Updates), "for now".
@@ -408,13 +430,13 @@ below:
   of one per second. **Needs the master:** two USB commands it doesn't have,
   "apply config" (update its copy and push it to the panels, no EEPROM
   write) and "save config", the same split as its console's `S`/`F` and
-  `save`. Today every USB set config saves first. A new protocol version,
+  `save`. ~~Today every USB set config saves first~~ (built 2026-12-16, above). A new protocol version,
   since the SDK refuses a master on another. The pacing lives in the SDK
   (applies coalesced, then the delayed save), so deadsync gets it too; the
   results arrive as events. Unsaved changes are lost if the master loses
   power within that second. **The delayed write is built**
-  (`Pad::queue_config`, 2026-10-27; today it is a set config, a save); the
-  master's apply and save commands are not.
+  (`Pad::queue_config`, 2026-10-27), and the master's apply and save commands
+  (2026-12-16, above).
 - ~~**DECIDED: saves work the way stock's do.**~~ Superseded by the item
   above the same night, because the pad would only catch up once a second
   while a slider moves. Kept for the reasoning: every config
