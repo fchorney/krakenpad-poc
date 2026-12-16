@@ -6,6 +6,7 @@ use std::time::Duration;
 use eframe::egui::{self, RichText};
 use krakenpad::sim::Simulator;
 
+use crate::lights::LightsPage;
 use crate::sensors::SensorsPage;
 use crate::sim_window::SimWindow;
 use crate::{overview, timing, worker};
@@ -42,6 +43,7 @@ pub struct App {
     shared: Arc<Mutex<worker::Shared>>,
     page: Page,
     sensors: SensorsPage,
+    lights: LightsPage,
     sim: Option<SimWindow>,
     /// Dev aid: `KRAKENPAD_SCREENSHOT=out.bmp` saves the window once it has
     /// settled, then quits, for checking a layout without the screen.
@@ -102,6 +104,7 @@ impl App {
                     .and_then(|s| eframe::get_value(s, PRESETS_KEY))
                     .unwrap_or_default(),
             ),
+            lights: LightsPage::default(),
             sim: sim.map(SimWindow::new),
             screenshot: std::env::var("KRAKENPAD_SCREENSHOT").ok(),
         }
@@ -138,6 +141,10 @@ impl eframe::App for App {
                         .min_size([ui.available_width(), 28.0].into());
                     if ui.add(b).clicked() {
                         self.page = page;
+                        // Patterns stop when their page is left.
+                        if page != Page::Lights {
+                            self.lights.stop_patterns();
+                        }
                     }
                 }
                 if let Some(sim) = &mut self.sim {
@@ -174,7 +181,7 @@ impl eframe::App for App {
                             self.sensors.forget_undo();
                         }
                     }
-                    Page::Lights => not_built(ui, "Lights", "LED modes and animations."),
+                    Page::Lights => self.lights.show(ui, sdk, &pads),
                     Page::Updates => not_built(ui, "Updates", "Master and panel firmware."),
                 });
             }

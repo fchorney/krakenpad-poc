@@ -145,8 +145,10 @@ PC (USB HID) ←→ Master MCU (Teensy 4.0)
 ### Master: Teensy 4.0 (600 MHz Cortex-M7), socketed on the master PCB
 
 - USB HID to the PC: a 9-button joystick report (pad input), plus a vendor
-  interface for config, telemetry, LED frames and bus updates, **built
-  2026-10-20 and not yet run on hardware** (`docs/USB_PROTOCOL.md`;
+  interface for config, telemetry, LED frames, light settings (colour
+  correction, underglow) and bus updates, **built 2026-10-20 and run on the pad;
+  the light settings (2026-12-16) flashed and tried on the
+  pad** (`docs/USB_PROTOCOL.md`;
   `tools/pad_cmd.py` speaks it). Teensyduino can't take a custom descriptor, so
   `firmware/master/build.sh` builds against a patched copy of the core; it also
   adds `firmware/shared/` to the include path, so a plain `arduino-cli compile`

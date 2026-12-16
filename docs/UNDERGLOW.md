@@ -2,9 +2,10 @@
 
 Status: **optional — electrical spec fully resolved, hardware proven on a real
 strip (2026-10-05), installed in the bench pad (2026-10-22).** In the master
-firmware the underglow is driven only by the bench commands (`u`, `g`, `g <n>`;
-`U` was removed 2026-10-22). The periodic re-send this doc calls for and the
-host's strip command are **not built yet**. Nice-to-have; if it isn't easy to
+firmware it shows a stored colour (or a host's frame), re-sent every 500 ms,
+with its own colour correction and a per-pad byte order (**built 2026-12-16, not
+yet run on hardware**: "As built" below). The bench commands `u`, `g`, `g <n>`
+still drive it (`U` was removed 2026-10-22). Nice-to-have; if it isn't easy to
 fit, the plan is to just not connect it rather than force a fit.
 Trimmed 2026-07-23 — superseded speculation (5V-bus theories, Daygreen-reuse
 ideas, pre-confirmation brightness background) removed; full history in git.
@@ -171,7 +172,7 @@ periodically, not only on command.** The master runs on USB and the strip on
 strip powers up after the master has sent its frame, or is re-plugged, it sits
 at full white until the host happens to send another. Fix: send the current
 frame at boot, then every few hundred ms. A frame is ~1.3 ms, so the cost is
-negligible. **Not built yet** (2026-10-20). A 12 V sense on the master would also solve it, but that is a board
+negligible. ~~**Not built yet** (2026-10-20).~~ Built 2026-12-16. A 12 V sense on the master would also solve it, but that is a board
 change.
 
 ## Our design (as built on the master PCB — see `docs/MASTER_PCB.md`)
@@ -189,6 +190,20 @@ change.
 - Gating is UI/software config only ("underglow: on/off") — no sense pin; a
   12V-sense divider (like the panel's) is the known upgrade path if
   config-only gating proves annoying.
+
+## As built in the master (2026-12-16, not yet run on hardware)
+
+- **Output by DMA** (Teensyduino's OctoWS2811 on pin 11 alone). ~~The bench
+  code's bit-bang with interrupts off~~: ~1.3 ms with them off would, re-sent
+  every 500 ms, delay presses and lose bus bytes. **The waveform needs a scope
+  check** (it was checked for neither driver).
+- **Re-sent every 500 ms**, and at once on a change.
+- **The colour:** the pad's stored colour from boot (off by default). A host's
+  44-group frame replaces it until the host hands it back, a new colour is
+  stored, or the master reboots.
+- **Correction and byte order** are light settings on the master
+  (`docs/USB_PROTOCOL.md`). The bench commands send raw values.
+- `g <n>` holds its group until the next `u`, `g` or light setting from USB.
 
 ## Physical connection — CLOSED 2026-08-08 by the full pad teardown
 

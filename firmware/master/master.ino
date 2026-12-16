@@ -23,7 +23,9 @@
 #endif
 
 #include <EEPROM.h>
+#include <OctoWS2811.h>
 #include "panel_config.h"   // firmware/shared/: the 'W' format, defaults, CRC-32
+#include "lights.h"         // firmware/shared/: light settings and colour correction
 
 // Reported in USB device info. The build tag (FNV-1a of the build time, the
 // same scheme as the panels' 'h' tag) tells two builds of one version apart.
@@ -738,6 +740,129 @@ bool grpSave() {
   return true;
 }
 
+// ── Lights: the settings, their EEPROM record, the underglow ─────────────────
+// The stored settings (lights.h): both colour corrections, the underglow's
+// colour and its strips' byte order. Applied like the config (USB Apply, then
+// Save) but kept in a record of its own, in two slots between the others.
+// Panels never see them: every colour is corrected here before it is sent.
+constexpr uint8_t  LT_MAGIC[4] = {'K', 'P', 'L', 'T'};
+constexpr uint16_t LT_REC_SEQ = 5, LT_REC_BLOCK = 7, LT_REC_CRC = LT_REC_BLOCK + KP_LIGHTS_LEN;
+constexpr uint16_t LT_REC_LEN = LT_REC_CRC + 4;   // 25
+constexpr uint16_t LT_SLOT_ADDR[2] = {470, 980};
+static_assert(GRP_SLOT_ADDR[0] + GRP_REC_LEN <= LT_SLOT_ADDR[0], "lights slot A overlaps group slot A");
+static_assert(LT_SLOT_ADDR[0] + LT_REC_LEN <= CFG_SLOT_ADDR[1], "lights slot A overlaps config slot B");
+static_assert(GRP_SLOT_ADDR[1] + GRP_REC_LEN <= LT_SLOT_ADDR[1], "lights slot B overlaps group slot B");
+static_assert(LT_SLOT_ADDR[1] + LT_REC_LEN <= E2END + 1, "lights slot B must fit the emulated EEPROM");
+uint8_t  lights[KP_LIGHTS_LEN];
+bool     lights_unsaved = false;
+uint16_t lt_seq = 0;
+int      lt_slot = -1;
+
+// The underglow: the frame it should be showing, before correction, sent at
+// boot, on every change and every UG_RESEND_MS. The strips run off 12 V, so
+// one powered up or replugged after the last send sits at full white until the
+// next. A host's frame replaces the stored colour until it says otherwise.
+//
+// Sent by DMA (OctoWS2811 on the one pin): interrupts stay on, so a send never
+// delays a press or loses bus bytes. Set to RGB so the library reorders
+// nothing: the strips' byte order is ours (lights.h).
+constexpr uint32_t UG_RESEND_MS = 500;
+constexpr uint32_t UG_BYTES = UNDERGLOW_GROUPS * 3;   // 132
+static_assert(UG_BYTES % 4 == 0, "the DMA buffers are sized in words");
+DMAMEM int ug_frame_buf[UG_BYTES / 4];
+int ug_draw_buf[UG_BYTES / 4];
+const uint8_t UG_PINS[1] = {UNDERGLOW_PIN};
+OctoWS2811 ug_leds(UNDERGLOW_GROUPS, ug_frame_buf, ug_draw_buf, WS2811_RGB | WS2811_800kHz, 1, UG_PINS);
+uint8_t  ug_rgb[UG_BYTES];
+bool     ug_one_off = false;    // ug_rgb is a host's frame, not the stored colour
+bool     ug_dirty = true;       // send as soon as the last one is done
+bool     ug_bench = false;      // a bench command is driving the strip: hands off
+uint32_t ug_sent_ms = 0;
+kp_corr_t panel_corr, ug_corr;
+
+void ugFillStored() {
+  for (int i = 0; i < UNDERGLOW_GROUPS; i++) memcpy(ug_rgb + 3 * i, lights + KP_LIGHTS_COLOR, 3);
+}
+
+// The settings changed: rebuild the curves and show them. A new stored colour
+// replaces a host's frame; a change of correction or order keeps it.
+void lightsUse(const uint8_t *block) {
+  if (memcmp(block + KP_LIGHTS_COLOR, lights + KP_LIGHTS_COLOR, 3) != 0) ug_one_off = false;
+  if (block != lights) memcpy(lights, block, KP_LIGHTS_LEN);
+  kp_corr_build(&panel_corr, lights + KP_LIGHTS_PANEL);
+  kp_corr_build(&ug_corr, lights + KP_LIGHTS_UG);
+  if (!ug_one_off) ugFillStored();
+  ug_bench = false;
+  ug_dirty = true;
+}
+
+bool ltReadSlot(int slot, uint8_t *rec) {
+  for (uint16_t i = 0; i < LT_REC_LEN; i++) rec[i] = EEPROM.read(LT_SLOT_ADDR[slot] + i);
+  return memcmp(rec, LT_MAGIC, 4) == 0 && getU32(rec + LT_REC_CRC) == kp_crc32_from(0, rec, LT_REC_CRC) &&
+         rec[4] == KP_LIGHTS_VERSION && kp_lights_valid(rec + LT_REC_BLOCK);
+}
+
+// Neither slot valid: the defaults, silently (nothing to recalibrate).
+void ltLoad() {
+  static uint8_t rec[2][LT_REC_LEN];
+  bool ok[2] = {ltReadSlot(0, rec[0]), ltReadSlot(1, rec[1])};
+  int pick = -1;
+  if (ok[0] && ok[1])
+    pick = (int16_t)(kp_get_u16(rec[1] + LT_REC_SEQ) - kp_get_u16(rec[0] + LT_REC_SEQ)) > 0 ? 1 : 0;
+  else if (ok[0] || ok[1])
+    pick = ok[0] ? 0 : 1;
+  uint8_t block[KP_LIGHTS_LEN];
+  if (pick < 0) {
+    kp_lights_default(block);
+  } else {
+    memcpy(block, rec[pick] + LT_REC_BLOCK, KP_LIGHTS_LEN);
+    lt_seq = kp_get_u16(rec[pick] + LT_REC_SEQ);
+    lt_slot = pick;
+  }
+  lightsUse(block);
+}
+
+// Stalls like cfgSave(): never during gameplay.
+bool ltSave() {
+  uint8_t rec[LT_REC_LEN];
+  uint16_t seq = lt_seq + 1;
+  memcpy(rec, LT_MAGIC, 4);
+  rec[4] = KP_LIGHTS_VERSION;
+  kp_put_u16(rec + LT_REC_SEQ, seq);
+  memcpy(rec + LT_REC_BLOCK, lights, KP_LIGHTS_LEN);
+  putU32(rec + LT_REC_CRC, kp_crc32_from(0, rec, LT_REC_CRC));
+  int slot = (lt_slot == 0) ? 1 : 0;
+  for (uint16_t i = 0; i < LT_REC_LEN; i++) EEPROM.update(LT_SLOT_ADDR[slot] + i, rec[i]);
+  for (uint16_t i = 0; i < LT_REC_LEN; i++)
+    if (EEPROM.read(LT_SLOT_ADDR[slot] + i) != rec[i]) return false;
+  lt_slot = slot;
+  lt_seq = seq;
+  lights_unsaved = false;
+  return true;
+}
+
+// Sends `rgb` (44 groups, no correction) to the strips. Waits for a send in
+// progress (under 2 ms).
+void ugSend(const uint8_t *rgb) {
+  for (int i = 0; i < UNDERGLOW_GROUPS; i++) {
+    uint8_t w[3];
+    kp_order_apply(lights[KP_LIGHTS_ORDER], rgb + 3 * i, w);
+    ug_leds.setPixel(i, w[0], w[1], w[2]);
+  }
+  ug_leds.show();
+}
+
+void ugService(uint32_t now_ms) {
+  if (ug_bench || ug_leds.busy()) return;
+  if (!ug_dirty && now_ms - ug_sent_ms < UG_RESEND_MS) return;
+  uint8_t rgb[UG_BYTES];
+  memcpy(rgb, ug_rgb, UG_BYTES);
+  kp_corr_apply(&ug_corr, rgb, UNDERGLOW_GROUPS);
+  ugSend(rgb);
+  ug_dirty = false;
+  ug_sent_ms = now_ms;
+}
+
 // Per panel, numbered as the USB config result event reports it.
 enum : uint8_t {
   CFG_MATCH = 0, CFG_WAITING = 1, CFG_REJECTED_VERSION = 2,
@@ -1330,31 +1455,15 @@ void reportIntPortLayout() {
     : "  => NOT all on one register — the single-read fast path is not available.");
 }
 
-// WS2811 800kHz bit-bang. Approximate by design: this is a presence check for
-// U3 and the cable, not a driver. T1H ~600ns / T0H ~250ns, 1.25us period, and
-// the part tolerates +-150ns. Verify against a scope once, then trust it.
-void underglowSendByte(uint8_t b) {
-  for (int i = 7; i >= 0; i--) {
-    if (b & (1 << i)) {
-      digitalWriteFast(UNDERGLOW_PIN, HIGH); delayNanoseconds(600);
-      digitalWriteFast(UNDERGLOW_PIN, LOW);  delayNanoseconds(600);
-    } else {
-      digitalWriteFast(UNDERGLOW_PIN, HIGH); delayNanoseconds(250);
-      digitalWriteFast(UNDERGLOW_PIN, LOW);  delayNanoseconds(950);
-    }
-  }
-}
-
-// The strip takes its bytes in BRG order, not RGB — measured on the first
-// strip tested 2026-10-05: sending R,G,B lit it blue, red, green. Callers pass
-// r,g,b; the reorder happens here only.
+// The bench commands send raw colours (no correction) and take the strip from
+// ugService(); `u` and `g` hand it back when they finish, `g <n>` holds it
+// until the next `u`, `g` or light setting from USB.
 void underglowFill(uint8_t r, uint8_t g, uint8_t b) {
-  noInterrupts();
+  uint8_t rgb[UG_BYTES];
   for (int i = 0; i < UNDERGLOW_GROUPS; i++) {
-    underglowSendByte(b); underglowSendByte(r); underglowSendByte(g);
+    rgb[3 * i] = r; rgb[3 * i + 1] = g; rgb[3 * i + 2] = b;
   }
-  interrupts();
-  delayMicroseconds(300);   // latch
+  ugSend(rgb);
 }
 
 // `u` sends real WS2811 frames, which a handheld DMM cannot see: ~1.3 ms of
@@ -1373,20 +1482,17 @@ void underglowTest() {
   underglowFill(0, 40, 0);  delay(600);
   underglowFill(0, 0, 40);  delay(600);
   underglowFill(20, 20, 20); delay(1200);
-  underglowFill(0, 0, 0);
+  ug_bench = false;
+  ug_dirty = true;
   Serial.println("# done. No 12V at the fan-out means no light — check U3's Y pin instead.");
 }
 
 // One group lit, every other group dark. `group` is 0-based; -1 blanks all.
-// Dim white, so the byte order (BRG, see underglowFill) does not matter here.
+// Dim white, so the byte order doesn't matter here.
 void underglowSingle(int group) {
-  noInterrupts();
-  for (int i = 0; i < UNDERGLOW_GROUPS; i++) {
-    uint8_t v = (i == group) ? 20 : 0;
-    underglowSendByte(v); underglowSendByte(v); underglowSendByte(v);
-  }
-  interrupts();
-  delayMicroseconds(300);   // latch
+  uint8_t rgb[UG_BYTES] = {};
+  if (group >= 0) memset(rgb + 3 * group, 20, 3);
+  ugSend(rgb);
 }
 
 // `g` walks one lit group from the data-in end to the far end. The fill tests
@@ -1401,8 +1507,9 @@ void underglowChase() {
     underglowSingle(i);
     delay(300);
   }
-  underglowSingle(-1);
-  Serial.println("# done, strip blanked. A dark group, or two lit at once, is the fault.");
+  ug_bench = false;
+  ug_dirty = true;
+  Serial.println("# done. A dark group, or two lit at once, is the fault.");
 }
 
 // ── Slot <-> panel-ID self-test (docs/RS485_PROTOCOL.md) ─────────────────────
@@ -1621,8 +1728,9 @@ void passthroughService() {
 // first command after USB configures, so a pad no program has opened doesn't
 // fill up with stale ones.
 // 2: u16 length, OUT size by speed (2026-10-21); 3: tares in the FSR stream
-// (2026-10-22); 4: apply config and save config (2026-12-16).
-constexpr uint8_t  VND_PROTOCOL = 4;
+// (2026-10-22); 4: apply config and save config (2026-12-16); 5: light
+// settings and underglow frames (2026-12-16).
+constexpr uint8_t  VND_PROTOCOL = 5;
 constexpr uint8_t  VND_HEADER = 5;
 constexpr uint16_t VND_PACKET = RAWHID_TX_SIZE;     // IN: 64
 constexpr uint16_t VND_PAYLOAD = VND_PACKET - VND_HEADER;   // 59
@@ -1636,7 +1744,8 @@ constexpr uint8_t  CMD_DEVICE_INFO = 0x01, CMD_GET_CONFIG = 0x02, CMD_SET_CONFIG
                    CMD_LED_MODE = 0x0A, CMD_SELF_TEST = 0x0B, CMD_ZERO_COUNTERS = 0x0C,
                    CMD_PASSTHROUGH = 0x0D, CMD_BUS_FRAME = 0x0E, CMD_REBOOT_BOOTLOADER = 0x0F,
                    CMD_CLOCK_PROBE = 0x10, CMD_GET_GROUPS = 0x11, CMD_SET_GROUPS = 0x12,
-                   CMD_APPLY_CONFIG = 0x13, CMD_SAVE_CONFIG = 0x14;
+                   CMD_APPLY_CONFIG = 0x13, CMD_SAVE_CONFIG = 0x14,
+                   CMD_GET_LIGHTS = 0x15, CMD_APPLY_LIGHTS = 0x16, CMD_SAVE_LIGHTS = 0x17;
 // The response to a command that can't be answered in its own format:
 // [RESP_ERROR, command code, reason].
 constexpr uint8_t  RESP_ERROR = 0x7F;
@@ -1867,7 +1976,7 @@ void vndCommand(uint8_t txn, const uint8_t *m, uint16_t len) {
       r[14] = KP_CONFIG_VERSION;
       r[15] = readPlayerId();
       r[16] = (cfg_was_reset ? 0x01 : 0) | (vnd_stream_on ? 0x02 : 0) |
-              (vnd_passthrough ? 0x04 : 0) | (cfg_unsaved ? 0x08 : 0);
+              (vnd_passthrough ? 0x04 : 0) | (cfg_unsaved || lights_unsaved ? 0x08 : 0);
       kp_put_u16(r + 17, present);
       r[19] = terminationCode(got, term, &r[20]);
       vndRespond(txn, r, 21);
@@ -1927,8 +2036,16 @@ void vndCommand(uint8_t txn, const uint8_t *m, uint16_t len) {
       vndRespond(txn, r, 2);
       break;
     case CMD_RESET_CONFIG:
+      // Lights too; sensor groups are left.
       cfgDefaults();
       r[1] = cfgCommit() ? 0 : 3;
+      {
+        uint8_t block[KP_LIGHTS_LEN];
+        kp_lights_default(block);
+        ug_one_off = false;
+        lightsUse(block);
+        if (!ltSave()) r[1] = 3;
+      }
       vndRespond(txn, r, 2);
       Serial.println(r[1] ? "# !! config reset to defaults from USB, but the SAVE FAILED; pushing anyway"
                           : "# config reset to defaults from USB: saved, pushing to every panel");
@@ -2035,8 +2152,44 @@ void vndCommand(uint8_t txn, const uint8_t *m, uint16_t len) {
       r[1] = grpSave() ? 0 : 3;
       vndRespond(txn, r, 2);
       break;
+    case CMD_UNDERGLOW:
+      // 44 groups of RGB, shown until the next one; nothing: back to the
+      // stored colour. Never saved.
+      if (n != UG_BYTES && n != 0) { vnd_bad++; vndError(txn, code, ERR_LENGTH); break; }
+      ug_one_off = n != 0;
+      if (ug_one_off) memcpy(ug_rgb, a, UG_BYTES);
+      else            ugFillStored();
+      ug_bench = false;
+      ug_dirty = true;
+      r[1] = 0;
+      vndRespond(txn, r, 2);
+      break;
+    case CMD_GET_LIGHTS:
+      // Flags: bit 0 the underglow shows a host's frame, bit 1 unsaved.
+      r[1] = KP_LIGHTS_VERSION;
+      memcpy(r + 2, lights, KP_LIGHTS_LEN);
+      r[2 + KP_LIGHTS_LEN] = (ug_one_off ? 1 : 0) | (lights_unsaved ? 2 : 0);
+      vndRespond(txn, r, 3 + KP_LIGHTS_LEN);
+      break;
+    case CMD_APPLY_LIGHTS:
+      // Status: 0 applied (not saved), 1 unknown version, 2 invalid.
+      if (n >= 1 && a[0] != KP_LIGHTS_VERSION) { r[1] = 1; vndRespond(txn, r, 2); break; }
+      if (n != 1 + KP_LIGHTS_LEN) { vndError(txn, code, ERR_LENGTH); break; }
+      if (!kp_lights_valid(a + 1)) { r[1] = 2; vndRespond(txn, r, 2); break; }
+      if (memcmp(lights, a + 1, KP_LIGHTS_LEN) != 0) {
+        lights_unsaved = true;
+        lightsUse(a + 1);
+      }
+      r[1] = 0;
+      vndRespond(txn, r, 2);
+      break;
+    case CMD_SAVE_LIGHTS:
+      // Status: 0 saved, 3 read-back failed. Stalls: not during gameplay.
+      r[1] = 0;
+      if (lights_unsaved) r[1] = ltSave() ? 0 : 3;
+      vndRespond(txn, r, 2);
+      break;
     case CMD_RESET_ANIMATIONS:   // waits on the animation design
-    case CMD_UNDERGLOW:          // deferred (docs/UNDERGLOW.md)
       vndError(txn, code, ERR_UNSUPPORTED);
       break;
     default:
@@ -2155,8 +2308,8 @@ void printHelp() {
     "  c                          panel config: the master's copy, each panel's state\r\n"
     "  S <panel> <press> <rel> [ch]  thresholds 0-1000 (calibrated), all channels or one (0-3); not saved\r\n"
     "  F <panel> <ch> <pop> <en>  channel flags: populated, enabled (0/1); not saved\r\n"
-    "  save                       save the config to EEPROM (stalls INT/USB: not in play)\r\n"
-    "  reset config               defaults for every panel, saved and pushed"));
+    "  save                       save the config and lights to EEPROM (stalls INT/USB: not in play)\r\n"
+    "  reset config               defaults for every panel and the lights, saved and pushed"));
 }
 
 void handleCommand(const char *s) {
@@ -2183,9 +2336,10 @@ void handleCommand(const char *s) {
   } else if (s[0] == 'g') {
     int n;
     if (sscanf(s + 1, "%d", &n) == 1 && n >= 1 && n <= UNDERGLOW_GROUPS) {
+      ug_bench = true;
       underglowSingle(n - 1);
       Serial.print("# underglow group "); Serial.print(n);
-      Serial.println(" lit alone. Run `g` or `u` to blank it.");
+      Serial.println(" lit alone. Run `g` or `u` to hand it back.");
     } else {
       Serial.println("# usage: g <group 1-44>");
     }
@@ -2281,6 +2435,7 @@ void handleCommand(const char *s) {
   } else if (strcmp(s, "c") == 0 || strcmp(s, "C") == 0) {
     printConfig();
   } else if (strcmp(s, "save") == 0) {
+    if (lights_unsaved) Serial.println(ltSave() ? "# light settings saved" : "# !! light settings save FAILED");
     if (cfgSave()) {
       Serial.print("# config saved: slot ");
       Serial.print(cfg_slot ? 'B' : 'A');
@@ -2294,8 +2449,14 @@ void handleCommand(const char *s) {
     }
   } else if (strcmp(s, "reset config") == 0) {
     cfgDefaults();
-    Serial.println(cfgCommit() ? "# config reset to defaults: saved, pushing to every panel"
-                               : "# !! config reset to defaults, but the save FAILED; pushing anyway");
+    bool ok = cfgCommit();
+    uint8_t block[KP_LIGHTS_LEN];
+    kp_lights_default(block);
+    ug_one_off = false;
+    lightsUse(block);
+    ok = ltSave() && ok;
+    Serial.println(ok ? "# config and lights reset to defaults: saved, pushing to every panel"
+                      : "# !! config reset to defaults, but the save FAILED; pushing anyway");
   } else if (s[0] == 'S' || s[0] == 's') {
     // Edits the master's copy; the 'W' goes out in the next poll slot and the
     // panel's 'w' shows up in `c`. Not saved until `save`.
@@ -2474,6 +2635,7 @@ void setup() {
   pinMode(DIP_ID2_PIN, INPUT_PULLUP);
   pinMode(UNDERGLOW_PIN, OUTPUT);
   digitalWriteFast(UNDERGLOW_PIN, LOW);
+  ug_leds.begin();
   pinMode(LED_PIN, OUTPUT);
 
   Serial.begin(115200);
@@ -2499,6 +2661,7 @@ void setup() {
   for (int i = 0; i < NUM_PANELS; i++) cfg_state[i] = CFG_ABSENT;
   cfgLoad();
   grpLoad();
+  ltLoad();
   if (cfg_was_reset) {
     Serial.println("config: NO valid saved config, running on defaults (`c` to see, `save` to keep)");
   } else {
@@ -2554,6 +2717,7 @@ void loop() {
   parseRx();
   vndService();
   pollSerialCommands();
+  ugService(millis());
   if (usbpoll_done) {
     usbpoll_done = false;
     usb_gap.print("usbpoll: gap between host takes, a report always waiting", true);
@@ -2619,6 +2783,8 @@ void loop() {
     else if (burst_host_leds)     memcpy(frame, burst_host_frame + PANEL_IDS[i] * sizeof(frame), sizeof(frame));
     else if (panel_pressed[i])    buildSolidFrame(frame, PANEL_PRESS_COLOR[i]);
     else                          buildIdleFrame(frame, burst_ms);
+    // `w` stays raw: it is a current measurement.
+    if (!white_soak) kp_corr_apply(&panel_corr, frame, NUM_LEDS);
     sendPacket('L', PANEL_IDS[i], frame, sizeof(frame));
     stat_frames_sent++;
     if (++burst_idx >= NUM_PANELS) burst_active = false;

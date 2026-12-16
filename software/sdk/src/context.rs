@@ -314,6 +314,45 @@ mod tests {
     }
 
     #[test]
+    fn queued_lights_are_applied_and_saved_once() {
+        let bus = FakeBus::new();
+        bus.plug("a", FakeMaster::default());
+        let ctx = context(&bus);
+        until(&ctx, |e| matches!(e, Event::PadConnected { .. }));
+        let pad = ctx.pad(0).unwrap();
+        let mut lights = pad.lights().unwrap();
+        assert_eq!(lights, crate::Lights::default());
+        for red in 1..=20 {
+            lights.underglow_color = [red, 0, 0];
+            pad.queue_lights(&lights).unwrap();
+        }
+        assert_eq!(pad.lights(), Some(lights));
+        until(&ctx, |e| *e == Event::ConfigSaved { player: 0 });
+        bus.with("a", |m| {
+            assert_eq!(&m.lights[10..13], &[20, 0, 0]);
+            assert_eq!((m.lights_writes, m.config_writes), (1, 0));
+        });
+        assert!(!pad.config_pending());
+
+        // A one-off colour isn't stored, and a new stored colour replaces it.
+        pad.set_underglow(&[[1, 2, 3]; crate::UNDERGLOW_GROUPS])
+            .unwrap();
+        assert!(pad.underglow_overridden());
+        assert_eq!(bus.with("a", |m| m.underglow.clone().unwrap().len()), 132);
+        lights.panels.gamma = 22;
+        pad.apply_lights(&lights).unwrap();
+        assert!(pad.underglow_overridden());
+        lights.underglow_color = [0, 9, 0];
+        pad.apply_lights(&lights).unwrap();
+        assert!(!pad.underglow_overridden());
+        assert_eq!(pad.get_lights().unwrap(), lights);
+        pad.restore_underglow().unwrap();
+
+        lights.panels.gamma = 9;
+        assert_eq!(pad.queue_lights(&lights), Err(crate::Error::InvalidLights));
+    }
+
+    #[test]
     fn sensor_groups_live_on_the_master() {
         let bus = FakeBus::new();
         bus.plug("a", FakeMaster::default());

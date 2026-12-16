@@ -338,7 +338,7 @@ byte 0 is a code saying which one it is; the tables below give the rest.
 | 0x06 | Reset config | — | status u8. Defaults saved and pushed; results follow as events |
 | 0x07 | Reset animations | panel mask u16 | status u8. Waits on the animation design (writing slots) |
 | 0x08 | LED frame | 9 panels × 25 LEDs × RGB = 675 bytes, panel 0 first, each panel in its wire (serpentine) order (`docs/ANIMATIONS.md`) | none (see question 2) |
-| 0x09 | Underglow frame | 44 groups × RGB = 132 bytes, from the connector end | none (see question 2) |
+| 0x09 | Underglow frame (built 2026-12-16) | 44 groups × RGB = 132 bytes, from the connector end; or nothing: back to the stored colour | status u8. Never saved; corrected by the master and re-sent to the strips until replaced |
 | 0x0A | Panel LED mode | panel mask u16, mode u8, seconds u8 (0 = until changed) | status u8 |
 | 0x0B | Slot self-test | — | per INT slot 0–8: answering panel ID u8 (0xFF none), ack u8. The master's `I` |
 | 0x0C | Zero counters | — | status u8. The master's `z` |
@@ -350,6 +350,19 @@ byte 0 is a code saying which one it is; the tables below give the rest.
 | 0x12 | Set sensor groups | groups version u8 + 251-byte block | status u8: 0 saved, 1 unknown version, 2 more than 10, 3 EEPROM read-back didn't match. Saving stalls the master: not during gameplay |
 | 0x13 | Apply config (added 2026-12-16) | as Set config | status u8 as Set config (0 applied, 1, 2). The master's copy changes and the panels whose values differ are pushed; **nothing is saved**, so nothing stalls. Unsaved values are lost at the master's next power-up |
 | 0x14 | Save config (added 2026-12-16) | — | status u8: 0 saved, 3 EEPROM read-back didn't match. Writes nothing if there is nothing to save. Saving stalls the master: not during gameplay |
+| 0x15 | Get lights (added 2026-12-16) | — | lights version u8 (1), the 14-byte block (below), flags u8 (bit 0 the underglow shows a host's frame, bit 1 unsaved) |
+| 0x16 | Apply lights | version u8 + 14-byte block | status u8: 0 applied, 1 unknown version, 2 invalid. **Not saved**. A new stored colour replaces a host's underglow frame |
+| 0x17 | Save lights | — | status u8: 0 saved, 3 EEPROM read-back didn't match. Saving stalls the master: not during gameplay |
+
+**Light settings block** (`firmware/shared/lights.h`, 14 bytes): the panels'
+colour correction, the underglow's (each: gain R, G, B with 255 = as sent;
+saturation in percent, 0–200; gamma in tenths, 10–40), the underglow's stored
+colour R, G, B, and its strips' byte order (0 RGB, 1 RBG, 2 GRB, 3 GBR, 4 BRG,
+5 BGR). Defaults: no correction, underglow off, BRG. Reset config resets these
+too.
+
+**Protocol 5 (2026-12-16)** added the light settings and built the underglow
+frame. Device info's unsaved flag covers both.
 
 **Protocol 4 (2026-12-16)** added Apply and Save config. Device info flag
 bit 3 now means unsaved edits from either the console or Apply config.
@@ -455,9 +468,8 @@ speaks all of it.
    the SDK offers a helper from a row-by-row image, so games never deal with
    the serpentine.
 4. **DECIDED: underglow is RGB on USB**; the master converts to the strip's
-   order. Pads' strips differ (RGB, GRB, BRG seen), so the byte order becomes a
-   **per-pad config field**, added with the other underglow settings in a later
-   config version (`docs/PANEL_CONFIG.md`).
+   order. Pads' strips differ (RGB, GRB, BRG seen), so the byte order is a
+   **per-pad setting**, in the light settings block above (built 2026-12-16).
 5. **DECIDED: packet size bootstrap:** the SDK reads the report size from the
    HID descriptor (hidapi) before its first command; device info confirms it.
 6. **DECIDED: pad status** is one call for the config app's overview: bus health

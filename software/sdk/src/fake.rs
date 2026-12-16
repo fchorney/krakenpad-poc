@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use crate::config::{BLOCK_LEN, CONFIG_VERSION, PANEL_LEN, PadConfig, SET_LEN};
 use crate::error::{Error, Result};
 use crate::groups::GROUPS_LEN;
+use crate::lights::{LIGHTS_LEN, LIGHTS_VERSION, Lights, UNDERGLOW_GROUPS};
 use crate::protocol::{
     self, Feed, IN_PACKET, KIND_CMD, KIND_EVENT, KIND_RESP, KIND_STREAM, OUT_PACKET_MAX,
     OUT_PACKET_MIN, RESP_ERROR, Reassembler, STREAM_FSR, cmd, evt,
@@ -39,6 +40,11 @@ pub(crate) struct FakeMaster {
     // Internal; visible only so tests can write `..Default::default()`.
     pub config: [u8; BLOCK_LEN],
     pub groups: [u8; GROUPS_LEN],
+    pub lights: [u8; LIGHTS_LEN],
+    pub lights_unsaved: bool,
+    pub lights_writes: usize,
+    /// A host's underglow frame, shown in place of the stored colour.
+    pub underglow: Option<Vec<u8>>,
     pub host_seen: bool,
     pub stream_on: bool,
     pub unplugged: bool,
@@ -64,6 +70,10 @@ impl Default for FakeMaster {
             unsaved: false,
             config: PadConfig::default().to_bytes(),
             groups: [0; GROUPS_LEN],
+            lights: Lights::default().to_bytes(),
+            lights_unsaved: false,
+            lights_writes: 0,
+            underglow: None,
             host_seen: false,
             stream_on: false,
             unplugged: false,
@@ -207,6 +217,34 @@ impl FakeMaster {
                 self.config = PadConfig::default().to_bytes();
                 self.was_reset = false;
                 self.unsaved = false;
+                self.lights = Lights::default().to_bytes();
+                self.lights_unsaved = false;
+                self.underglow = None;
+                vec![code, 0]
+            }
+            cmd::GET_LIGHTS => {
+                let flags = self.underglow.is_some() as u8 | (self.lights_unsaved as u8) << 1;
+                [&[code, LIGHTS_VERSION][..], &self.lights, &[flags]].concat()
+            }
+            cmd::APPLY_LIGHTS if m.len() == 2 + LIGHTS_LEN => match Lights::from_bytes(&m[2..]) {
+                Some(new) => {
+                    let new = new.to_bytes();
+                    if new[10..13] != self.lights[10..13] {
+                        self.underglow = None;
+                    }
+                    self.lights_unsaved |= new != self.lights;
+                    self.lights = new;
+                    vec![code, 0]
+                }
+                None => vec![code, 2],
+            },
+            cmd::SAVE_LIGHTS => {
+                self.lights_writes += self.lights_unsaved as usize;
+                self.lights_unsaved = false;
+                vec![code, 0]
+            }
+            cmd::UNDERGLOW if m.len() == 1 + 3 * UNDERGLOW_GROUPS || m.len() == 1 => {
+                self.underglow = (m.len() > 1).then(|| m[1..].to_vec());
                 vec![code, 0]
             }
             cmd::LED_FRAME if m.len() == 1 + 675 => {

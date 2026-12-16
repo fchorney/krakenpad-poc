@@ -453,6 +453,21 @@ and the simulator; flashed to the first pad the same day, not yet tried there).
 - **Update** in a saved preset's menu (the user, 2026-12-16) takes this pad's
   values for the preset's own groups, and its timing if the preset had it.
 
+**Lights page, built 2026-12-16** (master protocol 5; tests and the simulator,
+**not on the pad**). One column per pad:
+- **DECIDED 2026-12-16: a correction is three channel gains (white balance), one
+  saturation (colour balance) and one gamma**, a set each for the panels and the
+  underglow. The master applies it to everything it sends the panels (host
+  frames and its own patterns; not the `w` current test) and to the underglow.
+  The panels' own ID image and sensor test are drawn on the panel, uncorrected.
+- **Underglow:** a colour picker with "Show now" (not saved) and "Save as the
+  pad's colour"; byte order.
+- **Test patterns** (solid colours, grey, ramp, chase, a colour per panel),
+  sent by the app as ordinary LED frames; they stop on leaving the page. Buttons
+  for the panels' LED modes.
+- Edits apply at once and save like thresholds (`Pad::queue_lights`). Config
+  files carry the light settings.
+
 **UI decisions** (the user, 2026-10-27):
 - **DECIDED: a sidebar of sections** (e.g. Overview, Sensors, Lights,
   Updates), "for now".

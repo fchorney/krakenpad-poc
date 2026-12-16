@@ -381,11 +381,11 @@ The sensor groups (2026-12-16, `docs/HOST_SOFTWARE.md` → "Config app") have
 their own record of 262 bytes, same two-slot scheme, at offsets 200 and 712.
 They are not part of the config, and "Reset config" leaves them.
 
-Version 1 holds only the nine panel configs. Rest baselines, auto-calibration
-values, the underglow idle colour and other pad-wide settings each arrive with
-a version bump when they are built. Among them: the **underglow byte order**
-(RGB / GRB / BRG…), per pad, because different pads' strips differ; the master
-converts from USB's RGB with it (`docs/USB_PROTOCOL.md`).
+The light settings (colour corrections, underglow colour and byte order; built
+2026-12-16) are **not part of this config**: panels never see them, so they have
+their own 25-byte record, two slots at offsets 470 and 980, and their own USB
+commands (`docs/USB_PROTOCOL.md` → "Light settings block"). Changing them
+doesn't change the config version. "Reset config" resets them too.
 
 ### As built (2026-10-20; first run on master #2 + nine panels 2026-10-20, everything without a person at the bench)
 

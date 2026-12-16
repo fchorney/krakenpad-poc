@@ -24,7 +24,14 @@ Usage: python3 tools/pad_cmd.py <command> [args]   (-h for the list)
          [--rest N] [--rise MS] [--min MS]
                               the pad's debounce and footswitch settings
   flags PANEL CH POP EN       channel flags (0/1 each); saves, then pushes
-  reset-config --yes          defaults for every panel; saves, then pushes
+  reset-config --yes          defaults for every panel and the lights; saves
+  lights [--panels R G B SAT GAMMA] [--underglow R G B SAT GAMMA]
+         [--color R G B] [--order BRG] [--no-save]
+                              show the light settings, or change them: each
+                              correction is three gains (0-255), saturation
+                              percent (0-200) and gamma (1.0-4.0)
+  underglow [R G B]           show a colour on the underglow without saving;
+                              no colour: back to the saved one
   status                      pad status: presence, poll rate, config state
   stream [SECONDS] [--csv F]  live FSR telemetry (calibrated, tares), then a
                               per-panel rate; --csv logs every record to F
@@ -66,7 +73,7 @@ PRODUCT = "KrakenPad"
 VENDOR_PAGE, VENDOR_USAGE = 0xFF00, 0x0001
 PANEL_NAME = ["UL", "U", "UR", "L", "C", "R", "DL", "D", "DR"]
 
-PROTOCOL = 4                   # 4: apply config, save config (2026-12-16)
+PROTOCOL = 5                   # 5: light settings, underglow (2026-12-16)
 HEADER = 5
 IN_PACKET = 64                 # master -> host, both speeds
 SPEED = {0: "Full Speed (12 Mbit/s)", 1: "High Speed (480 Mbit/s)"}
@@ -78,6 +85,10 @@ STREAM_CTL, RESET_CONFIG, RESET_ANIMATIONS, LED_FRAME = 0x05, 0x06, 0x07, 0x08
 UNDERGLOW, LED_MODE, SELF_TEST, ZERO_COUNTERS = 0x09, 0x0A, 0x0B, 0x0C
 PASSTHROUGH, BUS_FRAME, REBOOT_BOOTLOADER, CLOCK_PROBE = 0x0D, 0x0E, 0x0F, 0x10
 APPLY_CONFIG, SAVE_CONFIG = 0x13, 0x14
+GET_LIGHTS, APPLY_LIGHTS, SAVE_LIGHTS = 0x15, 0x16, 0x17
+LIGHTS_VERSION = 1             # firmware/shared/lights.h
+ORDERS = ("RGB", "RBG", "GRB", "GBR", "BRG", "BGR")
+UNDERGLOW_GROUPS = 44
 RESP_ERROR = 0x7F
 ERRORS = {1: "unknown command", 2: "bad length", 3: "busy / not now", 4: "not supported yet"}
 EVT_PRESENCE, EVT_CONFIG_RESULT, EVT_CONFIG_RESET, EVT_BUS_FRAME = 0x81, 0x82, 0x83, 0x84
@@ -418,14 +429,62 @@ def cmd_flags(pad, a):
 
 def cmd_save(pad, a):
     m = pad.command(SAVE_CONFIG)
-    print("saved" if m[1] == 0 else "!! SAVE FAILED")
+    lights = pad.command(SAVE_LIGHTS)
+    print("saved" if m[1] == 0 and lights[1] == 0 else "!! SAVE FAILED")
+
+
+def cmd_lights(pad, a):
+    m = pad.command(GET_LIGHTS)
+    if m[1] != LIGHTS_VERSION:
+        sys.exit(f"light settings version {m[1]}, this tool {LIGHTS_VERSION}")
+    block, flags = bytearray(m[2:16]), m[16]
+    change = False
+    for at, value in ((0, a.panels), (5, a.underglow)):
+        if value is None:
+            continue
+        *ints, gamma = value
+        r, g, b, sat = (int(v) for v in ints)
+        tenths = round(float(gamma) * 10)
+        if not (all(0 <= v <= 255 for v in (r, g, b)) and 0 <= sat <= 200 and 10 <= tenths <= 40):
+            sys.exit("gains 0-255, saturation 0-200, gamma 1.0-4.0")
+        block[at:at + 5] = bytes((r, g, b, sat, tenths))
+        change = True
+    if a.color is not None:
+        block[10:13] = bytes(a.color)
+        change = True
+    if a.order is not None:
+        block[13] = ORDERS.index(a.order)
+        change = True
+    if change:
+        r = pad.command(APPLY_LIGHTS, bytes([LIGHTS_VERSION]) + bytes(block))
+        if r[1] != 0:
+            raise PadError("master rejected the light settings")
+        if a.no_save:
+            print("applied, not saved (`save` keeps it)")
+        else:
+            print("saved" if pad.command(SAVE_LIGHTS)[1] == 0 else "!! SAVE FAILED")
+    for name, at in (("panels", 0), ("underglow", 5)):
+        r, g, b, sat, gamma = block[at:at + 5]
+        print(f"{name:<9} gains {r} {g} {b}  saturation {sat} %  gamma {gamma / 10:.1f}")
+    notes = [n for bit, n in ((1, "showing a one-off colour"), (2, "unsaved")) if flags & bit and not change]
+    print(f"underglow colour {tuple(block[10:13])}, byte order {ORDERS[block[13]]}"
+          + (f"  ({', '.join(notes)})" if notes else ""))
+
+
+def cmd_underglow(pad, a):
+    if a.rgb and len(a.rgb) != 3:
+        sys.exit("underglow takes R G B, or nothing")
+    if not all(0 <= v <= 255 for v in a.rgb):
+        sys.exit("colours are 0-255")
+    pad.command(UNDERGLOW, bytes(a.rgb) * UNDERGLOW_GROUPS)
+    print("shown (not saved)" if a.rgb else "back to the saved colour")
 
 
 def cmd_reset_config(pad, a):
     if not a.yes:
         sys.exit("reset-config overwrites every panel's saved config: add --yes")
     m = pad.command(RESET_CONFIG)
-    print("defaults saved" if m[1] == 0 else "!! defaults pushed, but the SAVE FAILED")
+    print("config and lights: defaults saved" if m[1] == 0 else "!! defaults pushed, but the SAVE FAILED")
     wait_config_results(pad, {})
 
 
@@ -713,6 +772,17 @@ def main():
     s.add_argument("en", type=int, choices=(0, 1))
     s.set_defaults(fn=cmd_flags)
     sub.add_parser("save").set_defaults(fn=cmd_save)
+    s = sub.add_parser("lights")
+    corr = ("R", "G", "B", "SAT", "GAMMA")
+    s.add_argument("--panels", nargs=5, metavar=corr)
+    s.add_argument("--underglow", nargs=5, metavar=corr)
+    s.add_argument("--color", nargs=3, type=int, choices=range(256), metavar=("R", "G", "B"))
+    s.add_argument("--order", choices=ORDERS)
+    s.add_argument("--no-save", action="store_true", help="apply only; `save` keeps it")
+    s.set_defaults(fn=cmd_lights)
+    s = sub.add_parser("underglow")
+    s.add_argument("rgb", type=int, nargs="*", metavar="R G B")
+    s.set_defaults(fn=cmd_underglow)
     s = sub.add_parser("reset-config")
     s.add_argument("--yes", action="store_true")
     s.set_defaults(fn=cmd_reset_config)

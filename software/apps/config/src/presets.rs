@@ -332,7 +332,9 @@ impl PresetBar {
             ui.add_space(16.0);
             if ui
                 .add_enabled(idle && config.is_some(), egui::Button::new("Save file…"))
-                .on_hover_text("This pad's thresholds, settings and groups, and your presets")
+                .on_hover_text(
+                    "This pad's thresholds, settings, lights and groups, and your presets",
+                )
                 .clicked()
                 && let Some(c) = &config
             {
@@ -341,6 +343,7 @@ impl PresetBar {
                     settings: Some(c.settings),
                     groups: pad_groups.clone().unwrap_or_default(),
                     presets: self.presets.clone(),
+                    lights: editing.lights(),
                 };
                 let name = format!("krakenpad-p{}.yaml", editing.player() + 1);
                 self.open_dialog(ui.ctx(), frame, Purpose::SaveConfig(contents), &name);
@@ -556,6 +559,9 @@ impl PresetBar {
                 ui.label(format!("Presets for this computer: {}", names.join(", ")));
                 ui.weak("These are added to yours, not applied. One of the same name is replaced.");
             }
+            if contents.lights.is_some() {
+                ui.label(format!("Light settings, replacing {pads}'s."));
+            }
             let empty = contents == Contents::default();
             if empty {
                 ui.label("The file holds nothing.");
@@ -589,6 +595,13 @@ impl PresetBar {
             });
             for p in targets {
                 self.current.remove(&p.player());
+            }
+        }
+        if let Some(lights) = c.lights {
+            for p in targets {
+                if let Err(e) = p.queue_lights(&lights) {
+                    self.fail(format!("P{}: lights not loaded: {e}", p.player() + 1));
+                }
             }
         }
         if !c.groups.is_empty() {
@@ -658,6 +671,7 @@ mod tests {
                 sensors: groups::panel(1),
             }],
             presets: files::built_in(),
+            lights: None,
         };
         bar.load(&contents, pad, &[pad]);
         assert_eq!(bar.message, Some(("Loaded".into(), false)));

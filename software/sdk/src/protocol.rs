@@ -18,7 +18,7 @@ pub(crate) const USAGE: u16 = 0x0001;
 /// (2026-10-21): a two-byte payload length, and OUT packets sized by the
 /// negotiated USB speed. Version 3 (2026-10-22): each panel's tares in the
 /// FSR stream. Version 4 (2026-12-16): apply config and save config.
-pub(crate) const PROTOCOL_VERSION: u8 = 4;
+pub(crate) const PROTOCOL_VERSION: u8 = 5;
 /// Packets from the master: 64 bytes at both speeds.
 pub(crate) const IN_PACKET: usize = 64;
 /// Packets to the master are 1024 bytes at High Speed and 64 at Full Speed.
@@ -56,6 +56,10 @@ pub(crate) mod cmd {
     pub const SET_GROUPS: u8 = 0x12;
     pub const APPLY_CONFIG: u8 = 0x13;
     pub const SAVE_CONFIG: u8 = 0x14;
+    pub const GET_LIGHTS: u8 = 0x15;
+    pub const APPLY_LIGHTS: u8 = 0x16;
+    pub const SAVE_LIGHTS: u8 = 0x17;
+    pub const UNDERGLOW: u8 = 0x09;
 }
 
 /// A command that can't be answered in its own format: `[0x7F, code, reason]`.

@@ -7,7 +7,9 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use krakenpad::{CAL_MAX, GROUP_NAME_LEN, MAX_GROUPS, PadConfig, PadSettings};
+use krakenpad::{
+    ByteOrder, CAL_MAX, Correction, GROUP_NAME_LEN, Lights, MAX_GROUPS, PadConfig, PadSettings,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::groups::{self, CHANNEL_NAMES, Group, Sensors};
@@ -54,6 +56,7 @@ pub struct Contents {
     pub settings: Option<PadSettings>,
     pub groups: Vec<Group>,
     pub presets: Vec<Preset>,
+    pub lights: Option<Lights>,
 }
 
 /// The built-in sensitivity levels, each re-pressing at its own press value.
@@ -244,6 +247,77 @@ struct FileData {
     groups: Vec<FileGroup>,
     #[serde(default, rename = "preset", skip_serializing_if = "Vec::is_empty")]
     presets: Vec<FilePreset>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lights: Option<FileLights>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileLights {
+    panels: FileCorrection,
+    underglow: FileCorrection,
+    underglow_color: [u8; 3],
+    /// "BRG": the order the strips take the three colours in.
+    underglow_order: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileCorrection {
+    /// Red, green, blue.
+    gain: [u8; 3],
+    saturation: u8,
+    /// In tenths: 22 = 2.2.
+    gamma: u8,
+}
+
+impl From<Correction> for FileCorrection {
+    fn from(c: Correction) -> Self {
+        FileCorrection {
+            gain: c.gain,
+            saturation: c.saturation,
+            gamma: c.gamma,
+        }
+    }
+}
+
+fn order_name(order: ByteOrder) -> String {
+    format!("{order:?}").to_uppercase()
+}
+
+impl From<Lights> for FileLights {
+    fn from(l: Lights) -> Self {
+        FileLights {
+            panels: l.panels.into(),
+            underglow: l.underglow.into(),
+            underglow_color: l.underglow_color,
+            underglow_order: order_name(l.underglow_order),
+        }
+    }
+}
+
+impl FileLights {
+    fn check(self) -> Result<Lights, String> {
+        let correction = |c: FileCorrection| Correction {
+            gain: c.gain,
+            saturation: c.saturation,
+            gamma: c.gamma,
+        };
+        let l = Lights {
+            panels: correction(self.panels),
+            underglow: correction(self.underglow),
+            underglow_color: self.underglow_color,
+            underglow_order: ByteOrder::ALL
+                .into_iter()
+                .find(|&o| order_name(o) == self.underglow_order)
+                .ok_or_else(|| format!("no byte order \"{}\"", self.underglow_order))?,
+        };
+        if l.is_valid() {
+            Ok(l)
+        } else {
+            Err("a light setting is out of range".into())
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -387,6 +461,7 @@ pub fn to_yaml(c: &Contents) -> String {
         version: VERSION,
         thresholds,
         pad: c.settings.map(FileSettings::from),
+        lights: c.lights.map(FileLights::from),
         groups: c
             .groups
             .iter()
@@ -432,6 +507,7 @@ pub fn from_yaml(text: &str) -> Result<Contents, String> {
     }
     let mut out = Contents {
         settings: data.pad.map(FileSettings::check).transpose()?,
+        lights: data.lights.map(FileLights::check).transpose()?,
         ..Default::default()
     };
     for (panel, channels) in &data.thresholds {
@@ -594,6 +670,11 @@ mod tests {
             settings: Some(c.settings),
             groups: vec![group("Ups", groups::panel(1))],
             presets: built_in(),
+            lights: Some(Lights {
+                underglow_color: [1, 2, 3],
+                underglow_order: ByteOrder::Grb,
+                ..Default::default()
+            }),
         };
         let back = from_yaml(&to_yaml(&contents)).unwrap();
         assert_eq!(back, contents);

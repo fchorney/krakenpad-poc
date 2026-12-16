@@ -56,7 +56,7 @@ plates with the print tunings, added 2026-10-27).
 | | Built | Not built |
 |---|---|---|
 | **Panel** (`firmware/panel/c/main.c`) | Core 0 FSR loop with hysteresis + persistence driving INT; core 1 bus responder (`F I W H Z M L B`) and LED rendering; LED modes 0/1/2; DIP 10 standalone sensor test; runs behind the bus-update bootloader. **Built 2026-10-20, runs on all nine (2026-10-20):** config from the master's `'W'` (thresholds and `populated`/`enabled` per channel, RAM only by design), the "not configured" bit in `'f'`; `'C'` removed. **Built and flashed to all nine 2026-10-22: tare tracking and calibrated thresholds** (config version 2, 0–1000, default 930/905; tares in `'f'`; test mode from tare + 20; 2026-10-23: an empty socket's tare re-seeds, `A0D39608`; the same night, WS2815 bit timing inside its datasheet after scoping, `B3B9E68B`). **Built 2026-10-22, flashed to all nine 2026-10-23, checked the same day (breath, press white, replug); its breath dithered across the 25 LEDs (`C9EB5F2E`, "looks great"): no-master standby** (no valid bus frame for 1 s: dim white breath, all white on press) | Local animations (normal mode goes **dark** when `'L'` stops, and breathes with no master); ~~calibration / drift tracking~~ (built 2026-10-22; the tracking constants are first guesses to tune from logged play); a noise statistic and bad-sensor flag; DIP diagnostic codes 9, 11, 12 (13 dropped 2026-10-20) |
-| **Master** (`firmware/master/master.ino`, build with `build.sh`) | Bus master (LED frames + paced polling), INT capture, USB joystick report, bench console, update passthrough `P`, self-test, status sweep, termination check (the meter-only underglow test `U` removed 2026-10-22). **2026-10-22: config version 2 (calibrated thresholds; a saved version 1 falls back to defaults), the 17-byte `'f'` with tares, USB protocol 3** (FSR stream `0xC2` with tares); flashed to master #2. **Built 2026-10-20, run on master #2 the same evening (hands-on steps still to do):** the panels' config (the only saved copy, two-slot EEPROM record, pushes + ~1 Hz re-push, per-panel state; console `c` `S` `F` `save` `reset config`), and the **USB vendor interface**: the whole command table except underglow and reset animations, telemetry stream, host LED frames, USB bus passthrough | Underglow periodic re-send and host strip command; reset animations; poll interleaving (telemetry 12.6 Hz/panel measured with the re-push, 2026-10-20); ~~USB apply config and save config~~ (built 2026-12-16, USB protocol 4, on master #2) |
+| **Master** (`firmware/master/master.ino`, build with `build.sh`) | Bus master (LED frames + paced polling), INT capture, USB joystick report, bench console, update passthrough `P`, self-test, status sweep, termination check (the meter-only underglow test `U` removed 2026-10-22). **2026-10-22: config version 2 (calibrated thresholds; a saved version 1 falls back to defaults), the 17-byte `'f'` with tares, USB protocol 3** (FSR stream `0xC2` with tares); flashed to master #2. **Built 2026-10-20, run on master #2 the same evening (hands-on steps still to do):** the panels' config (the only saved copy, two-slot EEPROM record, pushes + ~1 Hz re-push, per-panel state; console `c` `S` `F` `save` `reset config`), and the **USB vendor interface**: the whole command table except underglow and reset animations, telemetry stream, host LED frames, USB bus passthrough | ~~Underglow periodic re-send and host strip command~~ (below); reset animations; poll interleaving (telemetry 12.6 Hz/panel measured with the re-push, 2026-10-20); ~~light settings and underglow~~ (built 2026-12-16, USB protocol 5, on master #2); ~~USB apply config and save config~~ (built 2026-12-16, USB protocol 4, on master #2) |
 | **Host tools** (`tools/`) | `panel_update.py`, `panel_boot_update.py`, `fsr_monitor.py`, `hid_monitor.py`, `swd_check.py`, `usb_speed_test.py`, `bom_census.py`, `gen_bom.py`, `gen_review_images.py`, `gen_stencil.py`; **`pad_cmd.py`** (every USB vendor command, 2026-10-20, run against master #2; protocol 3, calibrated values and `stream --csv` logging, 2026-10-22). **Rust SDK skeleton** (`software/sdk`, crate `krakenpad`, 2026-10-20): framing, pad discovery, commands, events, telemetry snapshot; the `monitor` example runs against master #2 (2026-10-20); protocol 3 with tares and calibrated values, `monitor` shows them (2026-10-22) | The SDK's C interface (`krakenpad-c`), updates through the SDK, and the apps (**Rust + egui**, decided 2026-10-20, `docs/HOST_SOFTWARE.md`). **The config app was started 2026-10-27** (`software/apps/config`, eframe 0.37.0): sidebar, Overview (every pad side by side) and **Sensors** (live bars with each sensor's thresholds, group sliders, selections saved as named groups, edits written ~1 s after the last through the SDK's new `queue_config`), and **simulated pads** (`-- --sim`, the SDK's new `sim` feature) to build the UI without hardware; not run against the real pad since the first window. Decided 2026-10-27: a sidebar, every pad shown at once, sensor groups as saved selections kept on the PC, config files, edits per pad, no save button: a change applies at once and saves ~1 s after the last one (the master's apply and save commands: built 2026-12-16, `docs/HOST_SOFTWARE.md` → "Config app") |
 
 Specs for the unbuilt parts: `docs/PANEL_CONFIG.md`, `docs/USB_PROTOCOL.md`,
@@ -244,8 +244,20 @@ DeadSync integration (the user, 2026-10-23): `docs/TIMESTAMPED_INPUT.md`.
      carries the other threshold, Auto view margin 25. ~~**Open:** the Auto view not following a typed value.~~ Closed the same day:
      the user thinks the change was too small to see near the end of the range.
 
-- **Config app, NEXT: Lights, then Updates; animations much later** (the user,
-  2026-12-16).
+- **Lights: built and flashed to master #2 2026-12-16** (build `F4E9F89A`;
+  9/9 matching, thresholds unchanged, 10 s stream with 0 gaps; **tried on the
+  pad the same day: the Lights page "seems to work" (the user)**; which of the
+  checks below were run isn't recorded) (USB protocol 5,
+  master only; no panel reflash, thresholds kept). Colour correction for panels
+  and underglow, underglow colour / byte order / 500 ms re-send (now by DMA),
+  test patterns, the Lights page, `pad_cmd.py lights` / `underglow`
+  (`docs/HOST_SOFTWARE.md` → "Config app", `docs/UNDERGLOW.md` → "As built").
+  Passes the SDK, app and `lights.h` tests. Protocol 5 tools refuse an older
+  master, so the dancebox's copy needs updating. **To do, on the pad:**
+  underglow colour, byte order and re-send after a 12 V cycle; a scope on its
+  data line; the correction and patterns; presses with the underglow running.
+- **Config app, NEXT: Updates; animations much later** (the user,
+  2026-12-16). The Lights decisions, as recorded before it was built:
   - **Underglow (DECIDED):** its colour is a config value, sent to the strips at
     boot. A program can also change it as a one-off without saving, so "set the
     colour now" and "store it in the config" are separate actions. **The master
@@ -387,8 +399,8 @@ How the SDK and firmware share values after the repos split is open
    info carries the speed and both sizes for the config app's connection
    status. Still open: what Full Speed drops or degrades, from more tests
    (`FULL_SPEED=1 build.sh` forces it); Windows and Linux not tried.
-8. Underglow: periodic re-send, then the host command. (Deferred by the user on
-   2026-10-08: noted, not to be built yet.)
+8. ~~Underglow: periodic re-send, then the host command.~~ Built 2026-12-16 with
+   Lights (above), not yet run on hardware.
 9. **Telemetry rate: find how fast polling can go without losing correctness**
    (added 2026-10-22, the user: "part of another test at some point").
    **Measured 2026-10-23** (`docs/BRINGUP_LOG.md`), 3 min per step, idle pad:

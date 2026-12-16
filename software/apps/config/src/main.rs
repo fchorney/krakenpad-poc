@@ -6,6 +6,7 @@
 mod app;
 mod files;
 mod groups;
+mod lights;
 mod overview;
 mod presets;
 mod sensors;

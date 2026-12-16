@@ -16,6 +16,7 @@ use crate::config::{CONFIG_VERSION, NUM_PANELS, PadConfig};
 use crate::error::{DeviceError, Error, Result};
 use crate::events::{Event, EventQueue};
 use crate::groups::{self, GROUPS_VERSION, SensorGroup};
+use crate::lights::{LIGHTS_VERSION, Lights, UNDERGLOW_GROUPS};
 use crate::messages::{
     ClockProbe, ConfigState, DeviceInfo, FsrSample, LedFrame, LedMode, PadStatus, SelfTest,
     parse_fsr_records,
@@ -118,6 +119,9 @@ struct PadState {
     held: Vec<PanelEvent>,
     /// None if the master's firmware doesn't store groups.
     groups: Option<Vec<SensorGroup>>,
+    lights: Option<Lights>,
+    /// The underglow shows a program's colours, not the stored one.
+    underglow_override: bool,
 }
 
 impl PadState {
@@ -146,6 +150,10 @@ struct QueuedConfig {
     in_flight: Option<PadConfig>,
     /// Edits applied by the queue and not yet saved.
     unsaved: bool,
+    /// The same three for the light settings.
+    lights_waiting: Option<Lights>,
+    lights_in_flight: Option<Lights>,
+    lights_unsaved: bool,
     last_edit: Option<Instant>,
     last_apply: Option<Instant>,
     writer_running: bool,
@@ -271,6 +279,7 @@ impl PadShared {
                 r?;
             }
         }
+        self.get_lights()?;
         let status = self.pad_status()?;
         let mut st = self.state.lock().unwrap();
         for (p, s) in st.panels.iter_mut().zip(status.panels.iter()) {
@@ -407,6 +416,21 @@ impl PadShared {
         let g = groups::from_bytes(&r[2..]).ok_or(Error::Protocol("sensor groups"))?;
         self.state.lock().unwrap().groups = Some(g);
         Ok(())
+    }
+
+    fn get_lights(&self) -> Result<Lights> {
+        let r = self.command(cmd::GET_LIGHTS, &[], TIMEOUT)?;
+        if Self::status_byte(&r)? != LIGHTS_VERSION {
+            return Err(Error::Protocol("light settings version"));
+        }
+        let lights = Lights::from_bytes(&r[2..]).ok_or(Error::Protocol("light settings"))?;
+        let flags = *r
+            .get(2 + crate::lights::LIGHTS_LEN)
+            .ok_or(Error::Protocol("light settings"))?;
+        let mut st = self.state.lock().unwrap();
+        st.lights = Some(lights);
+        st.underglow_override = flags & 1 != 0;
+        Ok(lights)
     }
 
     fn pad_status(&self) -> Result<PadStatus> {
@@ -619,6 +643,25 @@ impl Pad {
         self.check_config(config)?;
         let mut q = self.inner.queued.lock().unwrap();
         q.waiting = Some(*config);
+        self.wake_writer(q)
+    }
+
+    /// [`Pad::queue_config`] for the light settings: applied as they change,
+    /// saved once they stop, with the same events. [`Pad::flush_config`] and
+    /// [`Pad::config_pending`] cover them too.
+    ///
+    /// **Not during gameplay**, as [`Pad::set_config`].
+    pub fn queue_lights(&self, lights: &Lights) -> Result<()> {
+        if !lights.is_valid() {
+            return Err(Error::InvalidLights);
+        }
+        let mut q = self.inner.queued.lock().unwrap();
+        q.lights_waiting = Some(*lights);
+        self.wake_writer(q)
+    }
+
+    /// Notes the edit and starts the writer thread if it isn't running.
+    fn wake_writer(&self, mut q: std::sync::MutexGuard<'_, QueuedConfig>) -> Result<()> {
         q.last_edit = Some(Instant::now());
         self.inner.queued_cv.notify_all();
         if !q.writer_running {
@@ -636,19 +679,19 @@ impl Pad {
     /// waits for it: for a program about to close. Ok if nothing was queued.
     pub fn flush_config(&self) -> Result<()> {
         let _order = self.inner.write_lock.lock().unwrap();
-        if let Some(config) = self.take_queued() {
-            self.apply_queued(config)?;
-        }
-        if self.inner.queued.lock().unwrap().unsaved {
-            self.save_queued()?;
-        }
-        Ok(())
+        self.apply_waiting()?;
+        self.save_queued()
     }
 
     /// A queued config is waiting, being applied, or not saved yet.
     pub fn config_pending(&self) -> bool {
         let q = self.inner.queued.lock().unwrap();
-        q.waiting.is_some() || q.in_flight.is_some() || q.unsaved
+        q.waiting.is_some()
+            || q.in_flight.is_some()
+            || q.unsaved
+            || q.lights_waiting.is_some()
+            || q.lights_in_flight.is_some()
+            || q.lights_unsaved
     }
 
     /// Why the last queued edit failed to apply or save; cleared by the next
@@ -663,9 +706,11 @@ impl Pad {
         let mut q = self.inner.queued.lock().unwrap();
         loop {
             let now = Instant::now();
-            let due = if q.waiting.is_some() {
+            let waiting = q.waiting.is_some() || q.lights_waiting.is_some();
+            let unsaved = q.unsaved || q.lights_unsaved;
+            let due = if waiting {
                 q.last_apply.map_or(now, |t| t + CONFIG_APPLY_INTERVAL)
-            } else if let Some(t) = q.last_edit.filter(|_| q.unsaved) {
+            } else if let Some(t) = q.last_edit.filter(|_| unsaved) {
                 t + CONFIG_SAVE_DELAY
             } else {
                 q.writer_running = false;
@@ -675,22 +720,19 @@ impl Pad {
                 q = self.inner.queued_cv.wait_timeout(q, due - now).unwrap().0;
                 continue;
             }
-            let apply = q.waiting.is_some();
             drop(q);
             {
                 let _order = self.inner.write_lock.lock().unwrap();
                 // flush_config may have done it meanwhile. Failures are
                 // reported as events.
-                if apply {
-                    if let Some(config) = self.take_queued() {
-                        let _ = self.apply_queued(config);
-                    }
+                if waiting {
+                    let _ = self.apply_waiting();
                 } else {
-                    let save = {
+                    let more = {
                         let q = self.inner.queued.lock().unwrap();
-                        q.unsaved && q.waiting.is_none()
+                        q.waiting.is_some() || q.lights_waiting.is_some()
                     };
-                    if save {
+                    if !more {
                         let _ = self.save_queued();
                     }
                 }
@@ -699,26 +741,42 @@ impl Pad {
         }
     }
 
-    fn take_queued(&self) -> Option<PadConfig> {
-        let mut q = self.inner.queued.lock().unwrap();
-        let config = q.waiting.take()?;
-        q.in_flight = Some(config);
-        q.last_apply = Some(Instant::now());
-        Some(config)
-    }
-
-    /// Call with `write_lock` held.
-    fn apply_queued(&self, config: PadConfig) -> Result<()> {
-        let result = self.apply_config(&config);
+    /// Applies whatever is queued. Call with `write_lock` held.
+    fn apply_waiting(&self) -> Result<()> {
+        let (config, lights) = {
+            let mut q = self.inner.queued.lock().unwrap();
+            let config = q.waiting.take();
+            let lights = q.lights_waiting.take();
+            q.in_flight = config;
+            q.lights_in_flight = lights;
+            if config.is_some() || lights.is_some() {
+                q.last_apply = Some(Instant::now());
+            }
+            (config, lights)
+        };
+        let config_result = config.map(|c| self.apply_config(&c));
+        let lights_result = lights.map(|l| self.apply_lights(&l));
         let mut q = self.inner.queued.lock().unwrap();
         q.in_flight = None;
-        q.last_error = result.clone().err();
-        match &result {
-            Ok(()) => q.unsaved = true,
+        q.lights_in_flight = None;
+        match &config_result {
+            Some(Ok(())) => q.unsaved = true,
             // Nothing left to save to.
-            Err(Error::Disconnected) => q.unsaved = false,
-            Err(_) => {}
+            Some(Err(Error::Disconnected)) => q.unsaved = false,
+            _ => {}
         }
+        match &lights_result {
+            Some(Ok(())) => q.lights_unsaved = true,
+            Some(Err(Error::Disconnected)) => q.lights_unsaved = false,
+            _ => {}
+        }
+        if config_result.is_none() && lights_result.is_none() {
+            return Ok(());
+        }
+        let result = config_result
+            .unwrap_or(Ok(()))
+            .and(lights_result.unwrap_or(Ok(())));
+        q.last_error = result.clone().err();
         drop(q);
         if result.is_err() {
             self.config_event(false);
@@ -726,12 +784,22 @@ impl Pad {
         result
     }
 
-    /// Call with `write_lock` held. A failed save isn't retried: the next edit
-    /// saves the whole config again.
+    /// Saves what the queue applied. Call with `write_lock` held. A failed save
+    /// isn't retried: the next edit saves the whole thing again.
     fn save_queued(&self) -> Result<()> {
-        let result = self.save_config();
+        let (config, lights) = {
+            let q = self.inner.queued.lock().unwrap();
+            (q.unsaved, q.lights_unsaved)
+        };
+        if !config && !lights {
+            return Ok(());
+        }
+        let config_result = if config { self.save_config() } else { Ok(()) };
+        let lights_result = if lights { self.save_lights() } else { Ok(()) };
+        let result = config_result.and(lights_result);
         let mut q = self.inner.queued.lock().unwrap();
         q.unsaved = false;
+        q.lights_unsaved = false;
         if let Err(e) = &result {
             q.last_error = Some(e.clone());
         }
@@ -878,6 +946,10 @@ impl Pad {
         match PadShared::status_byte(&r)? {
             0 | 3 => {
                 self.note_config(Some(PadConfig::default()), r[1] == 3);
+                let mut st = self.inner.state.lock().unwrap();
+                st.lights = Some(Lights::default());
+                st.underglow_override = false;
+                drop(st);
                 if r[1] == 3 {
                     Err(Error::SaveFailed)
                 } else {
@@ -908,6 +980,88 @@ impl Pad {
             }
             3 => Err(Error::SaveFailed),
             _ => Err(Error::Protocol("set sensor groups status")),
+        }
+    }
+
+    /// The light settings as last read or written by this SDK, or the latest
+    /// queued with [`Pad::queue_lights`] until they are applied.
+    pub fn lights(&self) -> Option<Lights> {
+        let q = self.inner.queued.lock().unwrap();
+        q.lights_waiting
+            .or(q.lights_in_flight)
+            .or(self.inner.state.lock().unwrap().lights)
+    }
+
+    /// Reads the master's light settings.
+    pub fn get_lights(&self) -> Result<Lights> {
+        self.inner.get_lights()
+    }
+
+    /// Has the master use `lights` without saving them, as
+    /// [`Pad::apply_config`]. A new underglow colour replaces whatever
+    /// [`Pad::set_underglow`] is showing.
+    pub fn apply_lights(&self, lights: &Lights) -> Result<()> {
+        if !lights.is_valid() {
+            return Err(Error::InvalidLights);
+        }
+        let mut args = vec![LIGHTS_VERSION];
+        args.extend_from_slice(&lights.to_bytes());
+        let r = self.inner.command(cmd::APPLY_LIGHTS, &args, TIMEOUT)?;
+        match PadShared::status_byte(&r)? {
+            0 => {
+                let mut st = self.inner.state.lock().unwrap();
+                if st
+                    .lights
+                    .is_none_or(|l| l.underglow_color != lights.underglow_color)
+                {
+                    st.underglow_override = false;
+                }
+                st.lights = Some(*lights);
+                Ok(())
+            }
+            1 => Err(Error::Protocol("light settings version")),
+            2 => Err(Error::InvalidLights),
+            _ => Err(Error::Protocol("apply lights status")),
+        }
+    }
+
+    /// Saves the light settings the master is using. **Not during gameplay**,
+    /// as [`Pad::set_config`].
+    pub fn save_lights(&self) -> Result<()> {
+        let r = self.inner.command(cmd::SAVE_LIGHTS, &[], SAVE_TIMEOUT)?;
+        match PadShared::status_byte(&r)? {
+            0 => Ok(()),
+            3 => Err(Error::SaveFailed),
+            _ => Err(Error::Protocol("save lights status")),
+        }
+    }
+
+    /// Shows these colours on the underglow, one per group, until the next
+    /// call, [`Pad::restore_underglow`] or a new stored colour. Nothing is
+    /// saved; the master corrects them and keeps re-sending them.
+    pub fn set_underglow(&self, groups: &[[u8; 3]; UNDERGLOW_GROUPS]) -> Result<()> {
+        self.underglow(groups.as_flattened())?;
+        self.inner.state.lock().unwrap().underglow_override = true;
+        Ok(())
+    }
+
+    /// Back to the stored underglow colour.
+    pub fn restore_underglow(&self) -> Result<()> {
+        self.underglow(&[])?;
+        self.inner.state.lock().unwrap().underglow_override = false;
+        Ok(())
+    }
+
+    /// Whether the underglow shows [`Pad::set_underglow`]'s colours.
+    pub fn underglow_overridden(&self) -> bool {
+        self.inner.state.lock().unwrap().underglow_override
+    }
+
+    fn underglow(&self, data: &[u8]) -> Result<()> {
+        let r = self.inner.command(cmd::UNDERGLOW, data, TIMEOUT)?;
+        match PadShared::status_byte(&r)? {
+            0 => Ok(()),
+            _ => Err(Error::Protocol("underglow status")),
         }
     }
 
