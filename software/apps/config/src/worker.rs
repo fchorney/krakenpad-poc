@@ -141,8 +141,11 @@ fn describe(pad: &Pad) -> Vec<String> {
     ];
     let status = pad.pad_status().ok();
     let config = pad.config();
+    if let Some(c) = &config {
+        out.push(format!("{p} {:?}", c.settings));
+    }
     out.push(format!(
-        "{p} sensors, per channel: press/release, rest (tare, raw counts)"
+        "{p} sensors, per channel: press/release/re-press, rest (tare, raw counts)"
     ));
     for (n, name) in NAMES.iter().enumerate() {
         let panel = s.panels[n];
@@ -161,8 +164,8 @@ fn describe(pad: &Pad) -> Vec<String> {
                     _ => "",
                 };
                 line += &format!(
-                    "  {} {}/{} rest {tare}{flag}",
-                    CHANNEL_NAMES[ch], c.press, c.release
+                    "  {} {}/{}/{} rest {tare}{flag}",
+                    CHANNEL_NAMES[ch], c.press, c.release, c.repress
                 );
             }
         }

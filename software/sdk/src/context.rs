@@ -353,6 +353,7 @@ mod tests {
         c.panels[1].channels[3] = ChannelConfig {
             press: 700,
             release: 450,
+            repress: 960,
             populated: true,
             enabled: false,
         };
@@ -375,7 +376,7 @@ mod tests {
                 player: 2,
                 panel: 1,
                 state: ConfigState::Matches,
-                crc: c.panels[1].crc()
+                crc: c.panel_crc(1)
             }
         );
         assert_eq!(
@@ -444,7 +445,7 @@ mod tests {
         assert_eq!(next(&ctx), Event::PadConnected { player: 0 });
         let pad = ctx.pad(0).unwrap();
         let mut c = PadConfig::default();
-        c.panels[1].channels[2].press = 990;
+        c.panels[1].channels[2].press = 950;
         pad.queue_config(&c).unwrap();
         pad.flush_config().unwrap();
         assert_eq!(bus.with("a", |m| m.config_writes), 1);
@@ -464,7 +465,7 @@ mod tests {
         assert_eq!(next(&ctx), Event::PadConnected { player: 0 });
         let pad = ctx.pad(0).unwrap();
         let mut c = PadConfig::default();
-        c.panels[4].channels[3].press = 999;
+        c.panels[4].channels[3].press = 955;
         bus.unplug("a");
         pad.queue_config(&c).unwrap();
         until(&ctx, |e| *e == Event::ConfigSaveFailed { player: 0 });

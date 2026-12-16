@@ -27,6 +27,8 @@ struct Draft {
     name: String,
     /// Which of the built-in and the pad's groups go in, by position.
     chosen: Vec<bool>,
+    /// The timing and footswitch settings too.
+    settings: bool,
 }
 
 #[derive(Default)]
@@ -85,7 +87,7 @@ impl PresetBar {
             .into_iter()
             .chain(self.presets.iter().cloned())
             .find(|p| &p.name == name)?;
-        Some((name.clone(), files::changes(config, &preset) > 0))
+        Some((name.clone(), files::differs(config, &preset)))
     }
 
     fn apply(&mut self, targets: &[&Pad], preset: &Preset) {
@@ -95,6 +97,28 @@ impl PresetBar {
         }
         if ok {
             self.say(format!("Applied \"{}\"", preset.name));
+        }
+    }
+
+    /// Replaces a saved preset's values with what `config` has now.
+    fn update(&mut self, player: u8, config: &PadConfig, at: usize) {
+        let Some(old) = self.presets.get(at) else {
+            return;
+        };
+        let new = files::update(config, old);
+        let name = new.name.clone();
+        let differ = files::changes(config, &new);
+        let mut list = self.presets.clone();
+        list[at] = new;
+        self.keep(list);
+        self.current.insert(player, name.clone());
+        // `keep` says so itself if it couldn't save.
+        if differ == 0 {
+            self.say(format!("Updated \"{name}\""));
+        } else {
+            self.say(format!(
+                "Updated \"{name}\", but its groups can't hold {differ} sensors' own values"
+            ));
         }
     }
 
@@ -222,8 +246,8 @@ impl PresetBar {
             ui.label("Presets");
             for p in files::built_in() {
                 let tip = format!(
-                    "Every sensor to press {}, release {} (not yet tuned)",
-                    p.entries[0].press, p.entries[0].release
+                    "Every sensor to press {}, release {}, re-press {} (not yet tuned)",
+                    p.entries[0].press, p.entries[0].release, p.entries[0].repress
                 );
                 let on = mark.as_ref().filter(|m| m.0 == p.name);
                 let (label, tip) = match on {
@@ -237,6 +261,7 @@ impl PresetBar {
             }
             let mut remove = None;
             let mut export = None;
+            let mut update = None;
             let mine = mark
                 .as_ref()
                 .filter(|m| self.presets.iter().any(|p| p.name == m.0));
@@ -252,10 +277,25 @@ impl PresetBar {
                 for (i, p) in self.presets.iter().enumerate() {
                     ui.menu_button(&p.name, |ui| {
                         for e in &p.entries {
-                            ui.weak(format!("{}: {}/{}", e.group, e.press, e.release));
+                            ui.weak(format!(
+                                "{}: {}/{}/{}",
+                                e.group, e.press, e.release, e.repress
+                            ));
+                        }
+                        if p.settings.is_some() {
+                            ui.weak("and timing and footswitch settings");
                         }
                         if ui.button("Apply").clicked() {
                             apply = Some(p.clone());
+                        }
+                        if ui
+                            .add_enabled(config.is_some(), egui::Button::new("Update"))
+                            .on_hover_text(
+                                "Replace its values with this pad's, for the same groups",
+                            )
+                            .clicked()
+                        {
+                            update = Some(i);
                         }
                         if ui.button("Export…").clicked() {
                             export = Some(p.clone());
@@ -266,6 +306,9 @@ impl PresetBar {
                     });
                 }
             });
+            if let (Some(i), Some(c)) = (update, &config) {
+                self.update(editing.player(), c, i);
+            }
             if let Some(i) = remove {
                 let mut list = self.presets.clone();
                 let gone = list.remove(i);
@@ -283,17 +326,19 @@ impl PresetBar {
                 self.draft = Some(Draft {
                     name: String::new(),
                     chosen,
+                    settings: true,
                 });
             }
             ui.add_space(16.0);
             if ui
                 .add_enabled(idle && config.is_some(), egui::Button::new("Save file…"))
-                .on_hover_text("This pad's thresholds and groups, and your presets")
+                .on_hover_text("This pad's thresholds, settings and groups, and your presets")
                 .clicked()
                 && let Some(c) = &config
             {
                 let contents = Contents {
                     thresholds: files::thresholds(c),
+                    settings: Some(c.settings),
                     groups: pad_groups.clone().unwrap_or_default(),
                     presets: self.presets.clone(),
                 };
@@ -420,15 +465,20 @@ impl PresetBar {
                 .map(|(g, _)| g.clone())
                 .collect();
             let name = draft.name.trim().to_string();
-            let preset = files::capture(&name, config, &picked);
+            let preset = files::capture(&name, config, &picked, draft.settings);
             for (g, on) in all.iter().zip(&mut draft.chosen) {
                 ui.horizontal(|ui| {
                     ui.checkbox(on, &g.name);
                     if let Some(e) = preset.entries.iter().find(|e| e.group == g.name) {
-                        ui.weak(format!("press {}, release {}", e.press, e.release));
+                        ui.weak(format!(
+                            "press {}, release {}, re-press {}",
+                            e.press, e.release, e.repress
+                        ));
                     }
                 });
             }
+            ui.add_space(6.0);
+            ui.checkbox(&mut draft.settings, "Timing and footswitch settings");
             ui.add_space(6.0);
             let differ = files::changes(config, &preset);
             if differ > 0 {
@@ -492,6 +542,11 @@ impl PresetBar {
                     contents.thresholds.len()
                 ));
             }
+            if contents.settings.is_some() {
+                ui.label(format!(
+                    "Timing and footswitch settings, replacing {pads}'s."
+                ));
+            }
             if !contents.groups.is_empty() {
                 let names: Vec<&str> = contents.groups.iter().map(|g| g.name.as_str()).collect();
                 ui.label(format!("Groups for {pads}: {}", names.join(", ")));
@@ -525,9 +580,12 @@ impl PresetBar {
             let (list, _) = files::merge(&self.presets, &c.presets, |p| &p.name, usize::MAX);
             self.keep(list);
         }
-        if !c.thresholds.is_empty() {
+        if !c.thresholds.is_empty() || c.settings.is_some() {
             self.change(targets, |config| {
-                files::apply_thresholds(config, &c.thresholds)
+                files::apply_thresholds(config, &c.thresholds);
+                if let Some(s) = c.settings {
+                    config.settings = s;
+                }
             });
             for p in targets {
                 self.current.remove(&p.player());
@@ -584,7 +642,17 @@ mod tests {
         // No store: a test must not touch this computer's presets.
         let mut bar = PresetBar::default();
         let contents = Contents {
-            thresholds: vec![(1, 0, 870, 865)],
+            thresholds: vec![files::Threshold {
+                panel: 1,
+                ch: 0,
+                press: 870,
+                release: 865,
+                repress: 880,
+            }],
+            settings: Some(krakenpad::PadSettings {
+                repress: false,
+                ..Default::default()
+            }),
             groups: vec![Group {
                 name: "Ups".into(),
                 sensors: groups::panel(1),
@@ -595,6 +663,7 @@ mod tests {
         assert_eq!(bar.message, Some(("Loaded".into(), false)));
         assert_eq!(pad.config().unwrap().panels[1].channels[0].press, 870);
         assert_eq!(pad.sensor_groups().unwrap(), contents.groups);
+        assert!(!pad.config().unwrap().settings.repress);
         assert_eq!(bar.presets, contents.presets);
         bar.undo(&pads);
         assert_eq!(pad.config().unwrap(), before);
@@ -604,7 +673,7 @@ mod tests {
         let mark = |bar: &PresetBar| bar.mark(0, &pad.config().unwrap());
         assert_eq!(mark(&bar), Some(("Low".into(), false)));
         let mut edited = pad.config().unwrap();
-        edited.panels[0].channels[0].press += 1;
+        edited.panels[0].channels[0].press -= 1;
         pad.queue_config(&edited).unwrap();
         assert_eq!(mark(&bar), Some(("Low".into(), true)));
         bar.undo(&pads);

@@ -759,6 +759,9 @@ impl Pad {
                 sdk: CONFIG_VERSION,
             });
         }
+        if !config.settings.is_valid() {
+            return Err(Error::InvalidSettings);
+        }
         if let Some((panel, channel)) = config.first_invalid() {
             return Err(Error::InvalidConfig {
                 panel: panel as u8,
@@ -844,6 +847,7 @@ impl Pad {
                 master,
                 sdk: CONFIG_VERSION,
             }),
+            2 if r.len() >= 4 && r[2] == 0xFF => Err(Error::InvalidSettings),
             2 if r.len() >= 4 => Err(Error::InvalidConfig {
                 panel: r[2],
                 channel: r[3],

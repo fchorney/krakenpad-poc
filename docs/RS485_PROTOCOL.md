@@ -116,14 +116,13 @@ resync".
 
 | Offset | Size | Field |
 |---|---|---|
-| 0 | 1 | config format version, **2** (bumped on any format change; ~~1~~ until 2026-10-22) |
-| 1 + 5i | 2 | channel i press threshold, **calibrated units 0–1000** (~~raw ADC counts~~ in version 1), u16 LE (i = 0–3, the `'f'` order) |
-| 3 + 5i | 2 | channel i release threshold |
-| 5 + 5i | 1 | channel i flags: bit0 `populated`, bit1 `enabled`, bits 2–7 must be 0 |
+| 0 | 1 | config format version, **3** (~~2~~ until 2026-12-16, ~~1~~ until 2026-10-22) |
+| 1 + 4i | 4 | channel i (the `'f'` order), u32 LE: press bits 0–9, release 10–19, re-press 20–29 (all **calibrated units 0–1000**), `populated` bit 30, `enabled` bit 31 |
+| 17 | 8 | the pad's debounce and re-press settings (`docs/PANEL_CONFIG.md` → "Config version 3") |
 
 - A channel takes part in press detection only when both flag bits are set.
-- **Accepted only whole:** the version is known, `release < press ≤ 1000` on
-  every channel, reserved bits are 0. Otherwise the panel rejects it and keeps
+- **Accepted only whole:** the version is known, `release < press ≤ re-press ≤ 1000`
+  on every channel, the settings in range. Otherwise the panel rejects it and keeps
   the config it has. It never applies part of one.
 - Takes effect immediately, **RAM only by design**: panels never persist config;
   the master does. The panel builds the new config in a spare copy and swaps a
@@ -155,8 +154,9 @@ resync".
 - The CRC is computed from the panel's live config turned back into `'W'` form,
   so a match proves the panel runs exactly the master's values; the master
   doesn't have to trust the status byte alone. With the defaults on every
-  channel (930/905, version 2) it is **`0x61F3A50A`** (the host test checks
-  this against zlib); ~~`0xFD704831`~~ for version 1's 500/400.
+  channel (930/905/960 and default settings, version 3) it is **`0xCC968956`**
+  (~~`0x003C89C8`~~ while re-press was on by default) (the
+  host test checks this); ~~`0x61F3A50A`~~ for version 2, ~~`0xFD704831`~~ for 1.
 - **No bus read-back command (`'R'`/`'r'`), on purpose:** the CRC makes it
   redundant for operation. Add one only if a mismatch ever needs diagnosing
   field by field. Reading config from the PC is a USB matter (`'G'` in

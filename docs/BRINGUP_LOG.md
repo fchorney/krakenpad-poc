@@ -3681,3 +3681,13 @@ Master #2 flashed with the group-storage commands (build `891DEC44`; was
 configs matching, config unchanged by the flash. A test group written over USB
 read back after a master reboot, then was cleared. The config app ran against
 the pad: groups saved from it were listed at its next connect.
+
+## 2026-12-16: config version 3 on the first pad (master #2)
+
+Master flashed first (`E3427F13`), then the nine panels over the bus
+(`panel_update.py`, image CRC `A0CD4991`, build tag `743030A5`, from
+`A6BB2D3F`). The saved version-2 record converted: every threshold and flag
+matched the copy read before flashing, re-press 960 or the press value where
+higher (974), default timing. Status 9/9 matching, 0 panel CRC errors, DR
+terminated; 10 s stream 110 Hz per panel, 0 gaps. Presses not checked (nobody
+on the pad).

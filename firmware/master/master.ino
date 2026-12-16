@@ -659,7 +659,8 @@ void printStatusReply(uint8_t addr, const uint8_t *p, uint8_t len) {
 // panel every CFG_REPUSH_MS / 9 so each gets it about once a second. Its 'w'
 // carries the CRC of the config it now runs; only a CRC equal to the master's
 // copy counts as configured.
-constexpr uint16_t CFG_BLOCK_LEN = NUM_PANELS * KP_PANEL_CFG_LEN;   // 180
+// The copy: the pad's settings once, then nine panels' channels.
+constexpr uint16_t CFG_BLOCK_LEN = KP_SET_LEN + NUM_PANELS * KP_CHANNELS_LEN;   // 152
 constexpr uint32_t CFG_REPUSH_MS = 1000;
 uint8_t  cfg_block[CFG_BLOCK_LEN];
 bool     cfg_unsaved = false;      // edited (console or USB apply) since the last load or save
@@ -673,7 +674,8 @@ int      cfg_slot = -1;            // slot holding it, -1 = none
 // mid-save leaves the previous config intact.
 constexpr uint8_t  CFG_MAGIC[4] = {'K', 'P', 'C', 'F'};
 constexpr uint16_t CFG_REC_SEQ = 5, CFG_REC_BLOCK = 7, CFG_REC_CRC = CFG_REC_BLOCK + CFG_BLOCK_LEN;
-constexpr uint16_t CFG_REC_LEN = CFG_REC_CRC + 4;   // 191
+constexpr uint16_t CFG_REC_LEN = CFG_REC_CRC + 4;   // 163
+// A version-2 record: 9 panels x 4 channels x 5 bytes, then its CRC.
 constexpr uint16_t CFG_SLOT_ADDR[2] = {0, 512};
 static_assert(CFG_SLOT_ADDR[1] + CFG_REC_LEN <= E2END + 1, "slot B must fit the emulated EEPROM");
 
@@ -753,10 +755,25 @@ bool     cfg_push_due[NUM_PANELS] = {};
 uint32_t cfg_mismatches = 0;               // 'w' said applied, CRC was not what was sent
 uint32_t cfg_save_us = 0;                  // how long the last save took
 
-uint8_t *cfgPanel(int pidx) { return cfg_block + pidx * KP_PANEL_CFG_LEN; }
+// One panel's channels within a block, and the same in the master's copy.
+const uint8_t *cfgChannels(const uint8_t *block, int pidx) { return block + KP_SET_LEN + pidx * KP_CHANNELS_LEN; }
+uint8_t *cfgPanel(int pidx) { return cfg_block + KP_SET_LEN + pidx * KP_CHANNELS_LEN; }
+
+// The 24 bytes a panel is sent: its channels, then the pad's settings.
+void cfgWire(int pidx, uint8_t *out) {
+  memcpy(out, cfgPanel(pidx), KP_CHANNELS_LEN);
+  memcpy(out + KP_CHANNELS_LEN, cfg_block, KP_SET_LEN);
+}
+
+uint32_t cfgCrc(int pidx) {
+  uint8_t w[KP_PANEL_CFG_LEN];
+  cfgWire(pidx, w);
+  return kp_w_crc(w);
+}
 
 void cfgDefaults() {
-  for (int i = 0; i < NUM_PANELS; i++) kp_panel_cfg_default(cfgPanel(i));
+  kp_settings_default(cfg_block);
+  for (int i = 0; i < NUM_PANELS; i++) kp_channels_default(cfgPanel(i));
 }
 
 // Prints the moments that matter: a panel confirmed running the master's copy
@@ -772,13 +789,13 @@ void cfgSetState(int pidx, uint8_t st) {
     Serial.print(PANEL_NAME[pidx]);
     Serial.print(") config matches:");
     for (int c = 0; c < KP_NUM_FSR; c++) {
-      const uint8_t *ch = cfgPanel(pidx) + c * KP_CH_LEN;
+      kp_channel_t ch = kp_channel_get(cfgPanel(pidx) + c * KP_CH_LEN);
       Serial.print(' ');
       Serial.print(c);
       Serial.print(':');
-      Serial.print(kp_get_u16(ch));
+      Serial.print(ch.press);
       Serial.print('/');
-      Serial.print(kp_get_u16(ch + 2));
+      Serial.print(ch.release);
     }
     Serial.println();
   } else if (st == CFG_REJECTED_VERSION || st == CFG_REJECTED_INVALID) {
@@ -808,28 +825,34 @@ void cfgChanged() {
   }
 }
 
-bool cfgReadSlot(int slot, uint8_t *rec) {
-  for (uint16_t i = 0; i < CFG_REC_LEN; i++) rec[i] = EEPROM.read(CFG_SLOT_ADDR[slot] + i);
-  if (memcmp(rec, CFG_MAGIC, 4) != 0 || getU32(rec + CFG_REC_CRC) != kp_crc32_from(0, rec, CFG_REC_CRC))
-    return false;
-  // Version 1 (raw-count thresholds) is deliberately not converted: version 2
-  // changed the units to calibrated ones, and a converted 500/400 would keep
-  // the old, very light press point. A version-1 record therefore reads as
-  // no valid record: defaults, flagged "config was reset" (2026-10-22).
-  if (rec[4] != KP_CONFIG_VERSION) return false;
+bool cfgBlockValid(const uint8_t *block) {
+  if (!kp_settings_valid(block)) return false;
   for (int i = 0; i < NUM_PANELS; i++)
-    if (kp_panel_cfg_bad_channel(rec + CFG_REC_BLOCK + i * KP_PANEL_CFG_LEN) >= 0) return false;
+    if (kp_panel_cfg_bad_channel(cfgChannels(block, i)) >= 0) return false;
   return true;
+}
+
+// Reads a slot's block into `block`. Only the current config version: until
+// pads exist outside development, older records are not converted.
+bool cfgReadSlot(int slot, uint8_t *block, uint16_t *seq) {
+  uint8_t rec[CFG_REC_LEN];
+  for (uint16_t i = 0; i < CFG_REC_LEN; i++) rec[i] = EEPROM.read(CFG_SLOT_ADDR[slot] + i);
+  if (memcmp(rec, CFG_MAGIC, 4) != 0 || rec[4] != KP_CONFIG_VERSION) return false;
+  if (getU32(rec + CFG_REC_CRC) != kp_crc32_from(0, rec, CFG_REC_CRC)) return false;
+  *seq = kp_get_u16(rec + CFG_REC_SEQ);
+  memcpy(block, rec + CFG_REC_BLOCK, CFG_BLOCK_LEN);
+  return cfgBlockValid(block);
 }
 
 // At boot: the valid record with the higher sequence number wins. Neither
 // valid → defaults, flagged as "config was reset" until something is saved.
 void cfgLoad() {
-  static uint8_t rec[2][CFG_REC_LEN];
-  bool ok[2] = {cfgReadSlot(0, rec[0]), cfgReadSlot(1, rec[1])};
+  static uint8_t block[2][CFG_BLOCK_LEN];
+  uint16_t seq[2] = {};
+  bool ok[2] = {cfgReadSlot(0, block[0], &seq[0]), cfgReadSlot(1, block[1], &seq[1])};
   int pick = -1;
   if (ok[0] && ok[1])
-    pick = (int16_t)(kp_get_u16(rec[1] + CFG_REC_SEQ) - kp_get_u16(rec[0] + CFG_REC_SEQ)) > 0 ? 1 : 0;
+    pick = (int16_t)(seq[1] - seq[0]) > 0 ? 1 : 0;
   else if (ok[0] || ok[1])
     pick = ok[0] ? 0 : 1;
   if (pick < 0) {
@@ -837,9 +860,11 @@ void cfgLoad() {
     cfg_was_reset = true;
     return;
   }
-  memcpy(cfg_block, rec[pick] + CFG_REC_BLOCK, CFG_BLOCK_LEN);
-  cfg_seq = kp_get_u16(rec[pick] + CFG_REC_SEQ);
+  memcpy(cfg_block, block[pick], CFG_BLOCK_LEN);
+  cfg_seq = seq[pick];
   cfg_slot = pick;
+  // Converted every boot until something is saved over it; the next save
+  // writes the other slot, so the old record stays as the fallback.
 }
 
 // Writes the copy to the slot not holding the newest record, then reads it
@@ -883,14 +908,16 @@ bool cfgCommit() {
 // panels whose values differ are owed a 'W', so a slider dragged on one panel
 // doesn't spend poll slots on the other eight.
 void cfgApply(const uint8_t *block) {
+  bool settings = memcmp(cfg_block, block, KP_SET_LEN) != 0;
   for (int i = 0; i < NUM_PANELS; i++) {
-    const uint8_t *next = block + i * KP_PANEL_CFG_LEN;
-    if (memcmp(cfgPanel(i), next, KP_PANEL_CFG_LEN) == 0) continue;
-    memcpy(cfgPanel(i), next, KP_PANEL_CFG_LEN);
+    const uint8_t *next = cfgChannels(block, i);
+    if (!settings && memcmp(cfgPanel(i), next, KP_CHANNELS_LEN) == 0) continue;
+    memcpy(cfgPanel(i), next, KP_CHANNELS_LEN);
     cfg_unsaved = true;
     cfg_push_due[i] = true;
     if (cfg_state[i] == CFG_MATCH) cfgSetState(i, CFG_WAITING);
   }
+  memcpy(cfg_block, block, KP_SET_LEN);
 }
 
 // The first answering panel owed a 'W', or -1.
@@ -903,9 +930,9 @@ int cfgNextPush() {
 void cfgSendPush(int pidx) {
   uint8_t w[KP_W_LEN];
   w[0] = KP_CONFIG_VERSION;
-  memcpy(w + 1, cfgPanel(pidx), KP_PANEL_CFG_LEN);
+  cfgWire(pidx, w + 1);
   sendRequest('W', PANEL_IDS[pidx], w, sizeof(w), REPLY_W_LEN);
-  cfg_sent_crc[pidx] = kp_w_crc(cfgPanel(pidx));
+  cfg_sent_crc[pidx] = cfgCrc(pidx);
   cfg_push_due[pidx] = false;
   if (cfg_state[pidx] == CFG_NOT_CONFIGURED) cfgSetState(pidx, CFG_WAITING);
 }
@@ -918,7 +945,7 @@ void cfgAck(int pidx, const uint8_t *p) {
     cfgSetState(pidx, CFG_REJECTED_VERSION);
   } else if (p[0] != KP_WACK_APPLIED) {
     cfgSetState(pidx, CFG_REJECTED_INVALID);
-  } else if (crc == kp_w_crc(cfgPanel(pidx))) {
+  } else if (crc == cfgCrc(pidx)) {
     cfgSetState(pidx, CFG_MATCH);
   } else if (crc != cfg_sent_crc[pidx]) {
     // It applied something, but not what was sent. Try again.
@@ -988,17 +1015,23 @@ void printConfig() {
   if (cfg_was_reset) Serial.print(", RESET at boot: no valid saved config, on defaults");
   if (cfg_unsaved) Serial.print(", UNSAVED edits (`save` keeps them)");
   Serial.println();
-  Serial.println("  channels 0-3 in 'f' order: press/release (calibrated, 0-1000), then p = not populated, d = disabled");
+  Serial.println("  channels 0-3 in 'f' order: press/release/re-press (calibrated, 0-1000), then p = not populated, d = disabled");
+  char set[140];
+  snprintf(set, sizeof(set), "  debounce %u/%u ms; re-press %s, pulse %u ms, rest %u, rise %u ms, min %u ms",
+           cfg_block[KP_SET_PRESS_MS], cfg_block[KP_SET_RELEASE_MS],
+           (cfg_block[KP_SET_FLAGS] & KP_SET_REPRESS_ON) ? "on" : "OFF", cfg_block[KP_SET_PULSE_MS],
+           kp_get_u16(cfg_block + KP_SET_REST), cfg_block[KP_SET_RISE_MS], cfg_block[KP_SET_MIN_MS]);
+  Serial.println(set);
   for (int i = 0; i < NUM_PANELS; i++) {
     Serial.print("  ");
     Serial.print(PANEL_NAME[i]);
     Serial.print("\t id ");
     Serial.print(PANEL_IDS[i]);
     for (int c = 0; c < KP_NUM_FSR; c++) {
-      const uint8_t *ch = cfgPanel(i) + c * KP_CH_LEN;
-      char buf[24];
-      snprintf(buf, sizeof(buf), "  %d:%4u/%4u%s%s", c, kp_get_u16(ch), kp_get_u16(ch + 2),
-               (ch[4] & KP_CH_POPULATED) ? "" : " p", (ch[4] & KP_CH_ENABLED) ? "" : " d");
+      kp_channel_t ch = kp_channel_get(cfgPanel(i) + c * KP_CH_LEN);
+      char buf[32];
+      snprintf(buf, sizeof(buf), "  %d:%4u/%4u/%4u%s%s", c, ch.press, ch.release, ch.repress,
+               (ch.flags & KP_CH_POPULATED) ? "" : " p", (ch.flags & KP_CH_ENABLED) ? "" : " d");
       Serial.print(buf);
     }
     Serial.print("   ");
@@ -1776,14 +1809,20 @@ void vndPadStatus(uint8_t *r) {
   }
 }
 
-// The version u8 + 180-byte block of Set config and Apply config. False if it
+// The version u8 + 152-byte block of Set config and Apply config. False if it
 // was refused, with the response sent.
 bool vndCheckConfig(uint8_t txn, uint8_t *r, const uint8_t *a, uint16_t n) {
   // Version before length: a newer, longer format gets "unknown version".
   if (n >= 1 && a[0] != KP_CONFIG_VERSION) { r[1] = 1; vndRespond(txn, r, 2); return false; }
   if (n != 1 + CFG_BLOCK_LEN) { vndError(txn, r[0], ERR_LENGTH); return false; }
+  // Bad settings are reported as panel and channel 0xFF.
+  if (!kp_settings_valid(a + 1)) {
+    r[1] = 2; r[2] = 0xFF; r[3] = 0xFF;
+    vndRespond(txn, r, 4);
+    return false;
+  }
   for (int i = 0; i < NUM_PANELS; i++) {
-    int bad = kp_panel_cfg_bad_channel(a + 1 + i * KP_PANEL_CFG_LEN);
+    int bad = kp_panel_cfg_bad_channel(cfgChannels(a + 1, i));
     if (bad < 0) continue;
     r[1] = 2; r[2] = PANEL_IDS[i]; r[3] = (uint8_t)bad;
     vndRespond(txn, r, 4);
@@ -2269,8 +2308,11 @@ void handleCommand(const char *s) {
       for (int c = 0; c < KP_NUM_FSR; c++) {
         if (n == 4 && c != ch) continue;
         uint8_t *chp = cfgPanel(panel) + c * KP_CH_LEN;
-        kp_put_u16(chp, (uint16_t)press);
-        kp_put_u16(chp + 2, (uint16_t)rel);
+        kp_channel_t v = kp_channel_get(chp);
+        v.press = (uint16_t)press;
+        v.release = (uint16_t)rel;
+        if (v.repress < v.press) v.repress = v.press;   // never below press
+        kp_channel_put(chp, v);
       }
       cfg_unsaved = true;
       cfgChanged();
@@ -2291,7 +2333,9 @@ void handleCommand(const char *s) {
     if (sscanf(s + 1, "%d %d %d %d", &panel, &ch, &pop, &en) == 4 &&
         panel >= 0 && panel < NUM_PANELS && ch >= 0 && ch < KP_NUM_FSR &&
         (pop == 0 || pop == 1) && (en == 0 || en == 1)) {
-      cfgPanel(panel)[ch * KP_CH_LEN + 4] = (uint8_t)((pop ? KP_CH_POPULATED : 0) | (en ? KP_CH_ENABLED : 0));
+      kp_channel_t v = kp_channel_get(cfgPanel(panel) + ch * KP_CH_LEN);
+      v.flags = (uint8_t)((pop ? KP_CH_POPULATED : 0) | (en ? KP_CH_ENABLED : 0));
+      kp_channel_put(cfgPanel(panel) + ch * KP_CH_LEN, v);
       cfg_unsaved = true;
       cfgChanged();
       Serial.print("# panel ");

@@ -241,10 +241,47 @@ DeadSync integration (the user, 2026-10-23): `docs/TIMESTAMPED_INPUT.md`.
      untuned placeholders (`docs/HOST_SOFTWARE.md` → "Config app"). After the
      user's first look, the same day: YAML files, the system's file dialog
      (Linux needs a portal or zenity), a `*` on a changed preset, All no longer
-     carries the other threshold, Auto view margin 25. **Open:** the user saw
-     the Auto view not follow a typed value; not reproduced with the All
-     boxes.
+     carries the other threshold, Auto view margin 25. ~~**Open:** the Auto view not following a typed value.~~ Closed the same day:
+     the user thinks the change was too small to see near the end of the range.
 
+- **Config app, NEXT: Lights, then Updates; animations much later** (the user,
+  2026-12-16).
+  - **Underglow (DECIDED):** its colour is a config value, sent to the strips at
+    boot. A program can also change it as a one-off without saving, so "set the
+    colour now" and "store it in the config" are separate actions. **The master
+    keeps the current colour, one-off or saved, in RAM and re-sends it
+    periodically** (~~not thought necessary~~): a strip that gets 12 V after
+    the master has booted otherwise stays full white (`docs/UNDERGLOW.md`).
+  - **Panel lights (DECIDED):** test patterns for debugging. Also a per-pad
+    colour correction for KrakenPad mode (white balance, colour balance, gamma),
+    applied to every incoming colour.
+  - **DECIDED:** the master applies the correction, so games needn't know about
+    it. Not decided: whether underglow gets its own (suggested: yes, its WS2811
+    strips differ from the panels' WS2815s). The underglow byte order per pad is also needed
+    (`docs/USB_PROTOCOL.md`).
+
+- **2026-12-16, the user:** the app has been used on the real pad while being
+  built, "good so far". **DECIDED:** running it on the dancebox and the DeadSync
+  integration wait until the config app is more fully featured. **Next: the
+  footswitch re-press becomes user config** (saved, and in presets): the re-press
+  level per sensor, the release pulse length per pad. **Also DECIDED, per pad:**
+  an on/off switch for the re-press, and the panel debounce (press and
+  release). Suggested, not yet confirmed: rest level, rise time and minimum
+  time per pad under "Advanced". **Built the same day:** config version 3
+  (channels packed to 4 bytes, the master's record 163 bytes from 191), panel and master firmware, `pad_cmd.py`, SDK and app
+  (third value box and slider marker, a Timing page, presets and files). **Flashed
+  2026-12-16** to master #2 (build `E3427F13`) and the first pad's nine panels
+  (`743030A5`): config converted with every threshold and flag unchanged, 9/9
+  matching, 10 s stream 110 Hz per panel with 0 gaps. **NEXT: presses, the new
+  app controls and a footswitch check, by the user.** The second pad (master
+  #3) is still on version 2, so the new tools refuse it until it is flashed;
+  its saved config will be lost then. **DECIDED the same day:** no
+  compatibility with older versions until pads exist outside development, and
+  re-press is off in the firmware's default. **Both built
+  and flashed the same day** to master #2 (build `2679E237`) and the nine
+  panels (`E441057B`): config identical, 9/9 matching, 5 s stream 0 gaps.
+  Pre-flash values (U 959/940, the other fitted panels 974/955):
+  `../backups/kraken-config-before-v3.txt`.
   No inner/outer sensor shortcuts: saved groups cover it. Resizing waits for
   the end, once the layout stops changing.
   Run: `cargo run -p krakenpad-config` from `software/`, `-- --sim` without a

@@ -68,6 +68,7 @@ pub struct Spread {
     /// (lowest, highest, mean)
     pub press: (u16, u16, u16),
     pub release: (u16, u16, u16),
+    pub repress: (u16, u16, u16),
 }
 
 pub fn spread(config: &PadConfig, s: Sensors) -> Option<Spread> {
@@ -91,6 +92,7 @@ pub fn spread(config: &PadConfig, s: Sensors) -> Option<Spread> {
         count: chans.len(),
         press: stats(|c| c.press),
         release: stats(|c| c.release),
+        repress: stats(|c| c.repress),
     })
 }
 
@@ -153,55 +155,76 @@ pub enum Edit {
     /// Every sensor's release moved by this, keeping their differences and
     /// leaving presses where they are.
     MoveRelease(i32),
-    /// Both thresholds of every sensor moved by this.
+    /// Every sensor's re-press level to this, stopping at its press.
+    Repress(u16),
+    /// Every sensor's re-press level moved by this, keeping their differences.
+    MoveRepress(i32),
+    /// All three thresholds of every sensor moved by this.
     Shift(i32),
 }
 
 /// Applies an edit to the populated sensors of a set, keeping each valid
-/// (`release < press <= 1000`). A typed value pushes the other threshold out of
-/// its way; a drag or a move never does. A move stops for the whole set when any
-/// sensor reaches a limit, so differences are never squashed.
+/// (`release < press <= repress <= 1000`). Press and release: a typed value
+/// pushes the other out of its way; a drag or a move never does. The re-press
+/// level is never below press, so raising press past it takes it along. A move
+/// stops for the whole set when any sensor reaches a limit, so differences are
+/// never squashed.
 pub fn apply(config: &mut PadConfig, s: Sensors, edit: Edit) {
     let max = CAL_MAX as i32;
     let populated: Vec<(usize, usize)> = iter(s)
         .filter(|&(p, ch)| config.panels[p].channels[ch].populated)
         .collect();
-    // How far the whole set can move before a sensor reaches 0, 1000 or its
-    // own other threshold.
-    let chans: Vec<(i32, i32)> = populated
+    // How far the whole set can move before a sensor reaches a limit.
+    let chans: Vec<_> = populated
         .iter()
-        .map(|&(p, ch)| {
-            let c = config.panels[p].channels[ch];
-            (c.press as i32, c.release as i32)
-        })
+        .map(|&(p, ch)| config.panels[p].channels[ch])
         .collect();
-    let lowest_release = chans.iter().map(|c| c.1).min().unwrap_or(0);
-    let highest_press = chans.iter().map(|c| c.0).max().unwrap_or(max);
-    let narrowest = chans.iter().map(|c| c.0 - c.1).min().unwrap_or(1);
-    let room = (narrowest - 1).max(0);
+    let lowest = |f: fn(&krakenpad::ChannelConfig) -> i32| chans.iter().map(f).min().unwrap_or(0);
+    let highest =
+        |f: fn(&krakenpad::ChannelConfig) -> i32| chans.iter().map(f).max().unwrap_or(max);
+    let lowest_release = lowest(|c| c.release as i32);
+    let highest_press = highest(|c| c.press as i32);
+    let highest_repress = highest(|c| c.repress as i32);
+    // Between a sensor's release and press, and its press and re-press.
+    let room = (lowest(|c| c.press as i32 - c.release as i32) - 1).max(0);
+    let above = lowest(|c| c.repress as i32 - c.press as i32).max(0);
     for (p, ch) in populated {
         let c = &mut config.panels[p].channels[ch];
-        let (press, release) = (c.press as i32, c.release as i32);
-        let (press, release) = match edit {
+        let (press, release, repress) = (c.press as i32, c.release as i32, c.repress as i32);
+        let (press, release, repress) = match edit {
             Edit::Press(v) => {
                 let v = (v as i32).clamp(1, max);
-                (v, release.min(v - 1))
+                (v, release.min(v - 1), repress.max(v))
             }
             Edit::Release(v) => {
                 let v = (v as i32).clamp(0, max - 1);
-                (press.max(v + 1), v)
+                let press = press.max(v + 1);
+                (press, v, repress.max(press))
             }
-            Edit::DragPress(v) => ((v as i32).clamp(release + 1, max), release),
-            Edit::DragRelease(v) => (press, (v as i32).clamp(0, press - 1)),
-            Edit::MovePress(d) => (press + d.clamp(-room, max - highest_press), release),
-            Edit::MoveRelease(d) => (press, release + d.clamp(-lowest_release, room)),
+            Edit::DragPress(v) => {
+                let v = (v as i32).clamp(release + 1, max);
+                (v, release, repress.max(v))
+            }
+            Edit::DragRelease(v) => (press, (v as i32).clamp(0, press - 1), repress),
+            Edit::MovePress(d) => {
+                let v = press + d.clamp(-room, max - highest_press);
+                (v, release, repress.max(v))
+            }
+            Edit::MoveRelease(d) => (press, release + d.clamp(-lowest_release, room), repress),
+            Edit::Repress(v) => (press, release, (v as i32).clamp(press, max)),
+            Edit::MoveRepress(d) => (
+                press,
+                release,
+                repress + d.clamp(-above, max - highest_repress),
+            ),
             Edit::Shift(d) => {
                 let d = d.clamp(-lowest_release, max - highest_press);
-                (press + d, release + d)
+                (press + d, release + d, (repress + d).clamp(press + d, max))
             }
         };
         c.press = press as u16;
         c.release = release as u16;
+        c.repress = repress as u16;
     }
 }
 
@@ -308,5 +331,22 @@ mod tests {
         let s = spread(&c, panel(1)).unwrap();
         assert_eq!(s.count, 3);
         assert_eq!(s.press, (930, 950, 936));
+    }
+
+    #[test]
+    fn repress_is_never_below_press() {
+        let mut c = PadConfig::default();
+        let ch = |c: &PadConfig| c.panels[0].channels[0];
+        apply(&mut c, panel(0), Edit::DragPress(985));
+        assert_eq!((ch(&c).press, ch(&c).repress), (985, 985), "taken along");
+        apply(&mut c, panel(0), Edit::Repress(100));
+        assert_eq!(ch(&c).repress, 985, "stops at press");
+        apply(&mut c, panel(0), Edit::Repress(995));
+        apply(&mut c, panel(0), Edit::DragPress(940));
+        assert_eq!(ch(&c).repress, 995, "press alone comes down");
+        apply(&mut c, ALL, Edit::MoveRepress(-500));
+        assert_eq!(ch(&c).repress, 965, "panel 1's 960 - 930 is the narrowest");
+        apply(&mut c, ALL, Edit::Shift(1000));
+        assert_eq!(c.first_invalid(), None);
     }
 }

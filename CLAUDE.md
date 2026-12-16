@@ -65,6 +65,10 @@ frame. Targets open-source rhythm game software (Stepmania, ITGmania, DeadSync),
 and is intentionally **NOT SMX-compatible** (no proprietary auth key, no
 leaderboard eligibility). Working name "KrakenPad". The repo is **public**.
 
+**No backwards compatibility yet** (DECIDED 2026-12-16): no pads exist outside
+development, so config formats, files and protocols only need to handle the
+current version. Don't write converters for older ones.
+
 Improvements over stock SMX hardware:
 - Live per-sensor FSR telemetry *during gameplay*, which stock hardware cannot do
   at all (see "Concurrent telemetry" below)

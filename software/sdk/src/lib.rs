@@ -52,8 +52,8 @@ pub mod sim;
 mod transport;
 
 pub use config::{
-    ADC_MAX, CAL_MAX, CONFIG_VERSION, ChannelConfig, DEFAULT_PRESS, DEFAULT_RELEASE, NUM_CHANNELS,
-    NUM_PANELS, PadConfig, PanelConfig,
+    ADC_MAX, CAL_MAX, CONFIG_VERSION, ChannelConfig, DEFAULT_PRESS, DEFAULT_RELEASE,
+    DEFAULT_REPRESS, NUM_CHANNELS, NUM_PANELS, PadConfig, PadSettings, PanelConfig,
 };
 pub use context::Context;
 pub use error::{DeviceError, Error, Result};

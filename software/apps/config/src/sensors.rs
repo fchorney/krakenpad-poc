@@ -71,7 +71,7 @@ fn threshold_bounds(pads: &[Pad]) -> Option<(u16, u16)> {
     pads.iter()
         .filter_map(Pad::config)
         .filter_map(|c| groups::spread(&c, groups::ALL))
-        .map(|s| (s.release.0, s.press.1))
+        .map(|s| (s.release.0, s.press.1.max(s.repress.1)))
         .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
 }
 
@@ -115,6 +115,11 @@ impl SensorsPage {
             // An edit can move a threshold past the view's end.
             self.view = (self.view.0.min(lo), self.view.1.max(hi));
         }
+    }
+
+    /// The config was changed elsewhere in the app.
+    pub fn forget_undo(&mut self) {
+        self.presets.forget_undo();
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, frame: &eframe::Frame, pads: &[Pad]) {
@@ -312,9 +317,12 @@ impl SensorsPage {
                         ui.colored_label(release_color(ui), "●");
                         ui.weak("press");
                         ui.colored_label(press_color(ui), "●");
+                        ui.weak("re-press");
+                        ui.colored_label(repress_color(ui), "▼")
+                            .on_hover_text("Footswitch: drag it from just above the track");
                     },
                 );
-                for name in ["Release", "Press"] {
+                for name in ["Release", "Press", "Re-press"] {
                     ui.add_sized(
                         [VALUE_W, 18.0],
                         egui::Label::new(RichText::new(name).weak()),
@@ -429,6 +437,7 @@ impl SensorsPage {
                     from: match handle {
                         Handle::Press => sp.press.2,
                         Handle::Release => sp.release.2,
+                        Handle::Repress => sp.repress.2,
                     },
                     configs: edited()
                         .filter_map(|p| Some((p.player(), p.config()?)))
@@ -446,6 +455,8 @@ impl SensorsPage {
                             (Handle::Release, true) => Edit::MoveRelease(moved),
                             (Handle::Press, false) => Edit::DragPress(to),
                             (Handle::Release, false) => Edit::DragRelease(to),
+                            (Handle::Repress, true) => Edit::MoveRepress(moved),
+                            (Handle::Repress, false) => Edit::Repress(to),
                         };
                         let start = d.configs.iter().find(|c| c.0 == p.player());
                         (start.map(|c| c.1), e)
@@ -492,6 +503,10 @@ fn row(ui: &mut egui::Ui, name: impl FnOnce(&mut egui::Ui), rest: impl FnOnce(&m
 
 fn press_color(ui: &egui::Ui) -> Color32 {
     ui.visuals().selection.stroke.color
+}
+
+fn repress_color(ui: &egui::Ui) -> Color32 {
+    ui.visuals().warn_fg_color
 }
 
 fn release_color(ui: &egui::Ui) -> Color32 {
@@ -646,6 +661,13 @@ fn panel_cell(
                     scale(c.press as f32),
                     Stroke::new(2.0, press_color(ui)),
                 );
+                if config.is_some_and(|c| c.settings.repress) {
+                    painter.hline(
+                        bar.x_range(),
+                        scale(c.repress as f32),
+                        Stroke::new(1.0, repress_color(ui)),
+                    );
+                }
             }
         }
         if used == Use::Off {
@@ -708,7 +730,10 @@ fn panel_cell(
                     }
                 }
                 if let Some(c) = c {
-                    ui.label(format!("Press {} · release {}", c.press, c.release));
+                    ui.label(format!(
+                        "Press {} · release {} · re-press {}",
+                        c.press, c.release, c.repress
+                    ));
                 }
                 if pressed {
                     ui.label("Pressed");
@@ -735,9 +760,17 @@ fn threshold_row(
         ui.weak("no populated sensors");
         ui.label("");
         ui.label("");
+        ui.label("");
         return None;
     };
-    let mut edit = double_slider(ui, egui::Id::unique(("slider", &id)), &sp, view, relative);
+    let mut edit = threshold_slider(
+        ui,
+        egui::Id::unique(("slider", &id)),
+        &sp,
+        view,
+        relative,
+        config.settings.repress,
+    );
 
     let mut release = sp.release.2;
     let r = ui.add_sized(
@@ -762,6 +795,23 @@ fn threshold_row(
     );
     if r.changed() {
         edit = Some(Change::Once(Edit::Press(press)));
+    }
+    let mut repress = sp.repress.2;
+    let r = ui
+        .add_enabled_ui(config.settings.repress, |ui| {
+            ui.add_sized(
+                [VALUE_W, 20.0],
+                egui::DragValue::new(&mut repress)
+                    .speed(0.0)
+                    .update_while_editing(false)
+                    .range(1..=CAL_MAX)
+                    .custom_formatter(move |v, _| mixed(v, sp.repress)),
+            )
+        })
+        .inner
+        .on_disabled_hover_text("Footswitch re-press is off (Timing page)");
+    if r.changed() {
+        edit = Some(Change::Once(Edit::Repress(repress)));
     }
     ui.horizontal(|ui| {
         if ui
@@ -795,6 +845,7 @@ fn mixed(v: f64, (lo, hi, _): (u16, u16, u16)) -> String {
 enum Handle {
     Press,
     Release,
+    Repress,
 }
 
 /// What a threshold row asks for.
@@ -865,24 +916,29 @@ fn range_slider(ui: &mut egui::Ui, view: &mut View, lo_max: u16, hi_min: u16) {
     }
 }
 
-/// Release and press on one track, showing `view`. Where sensors differ, a
-/// band shows the spread and the handle sits at the mean. Dragging sets them
-/// all to the value, or with `relative` moves them all by the same amount.
-fn double_slider(
+/// Release and press on one track, showing `view`, with the re-press level as
+/// a marker above it. Where sensors differ, a band shows the spread and the
+/// handle sits at the mean. Dragging sets them all to the value, or with
+/// `relative` moves them all by the same amount. The marker is picked from
+/// above the track, so it can sit on top of the press handle.
+fn threshold_slider(
     ui: &mut egui::Ui,
     id: egui::Id,
     sp: &Spread,
     view: View,
     relative: bool,
+    repress: bool,
 ) -> Option<Change> {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(SLIDER_W, 20.0), Sense::click_and_drag());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(SLIDER_W, 24.0), Sense::click_and_drag());
     let x = |v: u16| x_of(rect, view, v);
     let (press_x, release_x) = (x(sp.press.2), x(sp.release.2));
+    let repress_x = x(sp.repress.2);
     let v = ui.visuals().clone();
     let (press_c, release_c) = (press_color(ui), release_color(ui));
+    let repress_c = repress_color(ui);
 
     let painter = ui.painter();
-    let y = rect.center().y;
+    let y = rect.bottom() - 9.0;
     painter.rect_filled(
         Rect::from_x_y_ranges(rect.x_range(), y - 2.0..=y + 2.0),
         2.0,
@@ -904,20 +960,48 @@ fn double_slider(
     }
     painter.circle_filled(Pos2::new(release_x, y), 6.0, release_c);
     painter.circle_filled(Pos2::new(press_x, y), 7.0, press_c);
+    // The marker's zone: everything above the handles.
+    let split = y - 7.0;
+    if repress {
+        let (lo, hi, _) = sp.repress;
+        if lo != hi {
+            painter.rect_filled(
+                Rect::from_x_y_ranges(x(lo)..=x(hi), rect.top()..=split),
+                2.0,
+                repress_c.gamma_multiply(0.3),
+            );
+        }
+        painter.add(egui::Shape::convex_polygon(
+            vec![
+                Pos2::new(repress_x - 5.0, rect.top()),
+                Pos2::new(repress_x + 5.0, rect.top()),
+                Pos2::new(repress_x, split),
+            ],
+            repress_c,
+            Stroke::NONE,
+        ));
+    }
 
     let pos = resp.interact_pointer_pos()?;
-    let nearest = if (pos.x - press_x).abs() <= (pos.x - release_x).abs() {
-        Handle::Press
-    } else {
-        Handle::Release
+    let pick = |at: Pos2| {
+        if repress && at.y < split && (at.x - repress_x).abs() <= 8.0 {
+            Handle::Repress
+        } else if (at.x - press_x).abs() <= (at.x - release_x).abs() {
+            Handle::Press
+        } else {
+            Handle::Release
+        }
     };
     let handle = if resp.drag_started() {
-        ui.data_mut(|d| d.insert_temp(id, nearest));
-        nearest
+        // Where the button went down, not where the drag was recognised.
+        let from = ui.input(|i| i.pointer.press_origin()).unwrap_or(pos);
+        let h = pick(from);
+        ui.data_mut(|d| d.insert_temp(id, h));
+        h
     } else if resp.dragged() {
-        ui.data(|d| d.get_temp(id)).unwrap_or(nearest)
+        ui.data(|d| d.get_temp(id)).unwrap_or_else(|| pick(pos))
     } else if resp.clicked() {
-        nearest
+        pick(pos)
     } else {
         return None;
     };

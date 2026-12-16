@@ -17,8 +17,12 @@ Usage: python3 tools/pad_cmd.py <command> [args]   (-h for the list)
   info                        device info
   config                      the master's config copy, per panel and channel
   set PANEL PRESS REL [CH]    thresholds on one panel (all channels, or CH),
+                              --repress N for the footswitch level;
                               calibrated units 0-1000; SAVES to the master's
                               EEPROM, then pushes
+  timing [--press MS] [--release MS] [--repress on|off] [--pulse MS]
+         [--rest N] [--rise MS] [--min MS]
+                              the pad's debounce and footswitch settings
   flags PANEL CH POP EN       channel flags (0/1 each); saves, then pushes
   reset-config --yes          defaults for every panel; saves, then pushes
   status                      pad status: presence, poll rate, config state
@@ -33,7 +37,7 @@ Usage: python3 tools/pad_cmd.py <command> [args]   (-h for the list)
   events [SECONDS]            print events as they arrive
   bootloader --yes            reboot the master into the Teensy bootloader
 
-Saving stalls the master's interrupts: don't run set/flags/reset-config
+Saving stalls the master's interrupts: don't run set/timing/flags/reset-config
 during gameplay (docs/PANEL_CONFIG.md).
 """
 
@@ -81,7 +85,10 @@ STREAM_FSR = 0xC2              # records: panel, master us, raw x4, tare x4, mas
 STREAM_RECORD = 22
 REBOOT_MAGIC = b"BOOT"
 
-CONFIG_VERSION = 2             # 2: thresholds in calibrated units (2026-10-22)
+CONFIG_VERSION = 3             # 3: packed channels, re-press, pad settings (2026-12-16)
+# The pad's settings, in the order of panel_config.h's KP_SET_* bytes.
+SETTINGS = ("flags", "press_ms", "release_ms", "pulse_ms", "rise_ms", "min_ms", "rest")
+SETTINGS_FMT = "<6BH"
 ADC_MAX, CAL_MAX = 4095, 1000
 
 
@@ -282,12 +289,18 @@ def print_other(kind, msg):
 
 
 def parse_config(block):
-    return [[struct.unpack_from("<HHB", block, p * 20 + c * 5) for c in range(4)]
-            for p in range(9)]
+    """(settings dict, 9 panels of 4 channels of [press, release, re-press, flags])."""
+    settings = dict(zip(SETTINGS, struct.unpack_from(SETTINGS_FMT, block)))
+    words = struct.unpack_from("<36I", block, struct.calcsize(SETTINGS_FMT))
+    chans = [[v & 0x3FF, v >> 10 & 0x3FF, v >> 20 & 0x3FF, v >> 30] for v in words]
+    return settings, [chans[p * 4:p * 4 + 4] for p in range(9)]
 
 
-def build_config(panels):
-    return b"".join(struct.pack("<HHB", *ch) for panel in panels for ch in panel)
+def build_config(config):
+    settings, panels = config
+    words = [pr | rl << 10 | rp << 20 | fl << 30 for panel in panels for pr, rl, rp, fl in panel]
+    return (struct.pack(SETTINGS_FMT, *(settings[n] for n in SETTINGS))
+            + struct.pack("<36I", *words))
 
 
 def get_config(pad):
@@ -297,7 +310,7 @@ def get_config(pad):
     return parse_config(m[2:])
 
 
-def set_config(pad, panels, save=True):
+def set_config(pad, config, save=True):
     results = {}
 
     def collect(kind, msg):
@@ -306,9 +319,11 @@ def set_config(pad, panels, save=True):
         print_other(kind, msg)
 
     m = pad.command(SET_CONFIG if save else APPLY_CONFIG,
-                    bytes([CONFIG_VERSION]) + build_config(panels), on_other=collect)
+                    bytes([CONFIG_VERSION]) + build_config(config), on_other=collect)
     if m[1] == 1:
         raise PadError("master rejected the config version")
+    if m[1] == 2 and m[2] == 0xFF:
+        raise PadError("invalid pad setting")
     if m[1] == 2:
         raise PadError(f"invalid value: panel {m[2]} channel {m[3]}")
     if save:
@@ -354,27 +369,51 @@ def cmd_info(pad, a):
 
 
 def cmd_config(pad, a):
-    for p, panel in enumerate(get_config(pad)):
-        chans = "  ".join(f"{c}:{pr:4}/{rl:4}{'' if fl & 1 else ' p'}{'' if fl & 2 else ' d'}"
-                          for c, (pr, rl, fl) in enumerate(panel))
+    st, panels = get_config(pad)
+    for p, panel in enumerate(panels):
+        chans = "  ".join(f"{c}:{pr:4}/{rl:4}/{rp:4}{'' if fl & 1 else ' p'}{'' if fl & 2 else ' d'}"
+                          for c, (pr, rl, rp, fl) in enumerate(panel))
         print(f"  {PANEL_NAME[p]:>2} id {p}  {chans}")
-    print("  press/release per channel 0-3 ('f' order), calibrated 0-1000; "
+    print("  press/release/re-press per channel 0-3 ('f' order), calibrated 0-1000; "
           "p = not populated, d = disabled")
+    print_settings(st)
+
+
+def print_settings(st):
+    print(f"  debounce {st['press_ms']}/{st['release_ms']} ms; re-press "
+          f"{'on' if st['flags'] & 1 else 'OFF'}, pulse {st['pulse_ms']} ms, rest {st['rest']}, "
+          f"rise {st['rise_ms']} ms, min {st['min_ms']} ms")
 
 
 def cmd_set(pad, a):
-    panels = get_config(pad)
+    st, panels = get_config(pad)
     for c in range(4):
         if a.ch is None or a.ch == c:
-            panels[a.panel][c] = (a.press, a.rel, panels[a.panel][c][2])
-    set_config(pad, panels, save=not a.no_save)
+            ch = panels[a.panel][c]
+            # Re-press is never below press.
+            repress = max(ch[2], a.press) if a.repress is None else a.repress
+            panels[a.panel][c] = [a.press, a.rel, repress, ch[3]]
+    set_config(pad, (st, panels), save=not a.no_save)
+
+
+def cmd_timing(pad, a):
+    st, panels = get_config(pad)
+    given = {"press_ms": a.press, "release_ms": a.release, "pulse_ms": a.pulse,
+             "rise_ms": a.rise, "min_ms": a.min, "rest": a.rest}
+    if a.repress is None and all(v is None for v in given.values()):
+        print_settings(st)
+        return
+    st.update({k: v for k, v in given.items() if v is not None})
+    if a.repress is not None:
+        st["flags"] = 1 if a.repress == "on" else 0
+    print_settings(st)
+    set_config(pad, (st, panels), save=not a.no_save)
 
 
 def cmd_flags(pad, a):
-    panels = get_config(pad)
-    pr, rl, _ = panels[a.panel][a.ch]
-    panels[a.panel][a.ch] = (pr, rl, (1 if a.pop else 0) | (2 if a.en else 0))
-    set_config(pad, panels)
+    st, panels = get_config(pad)
+    panels[a.panel][a.ch][3] = (1 if a.pop else 0) | (2 if a.en else 0)
+    set_config(pad, (st, panels))
 
 
 def cmd_save(pad, a):
@@ -654,8 +693,19 @@ def main():
     s.add_argument("press", type=int)
     s.add_argument("rel", type=int)
     s.add_argument("ch", type=int, nargs="?", choices=range(4))
+    s.add_argument("--repress", type=int, help="footswitch level, at least PRESS")
     s.add_argument("--no-save", action="store_true", help="apply only; `save` keeps it")
     s.set_defaults(fn=cmd_set)
+    s = sub.add_parser("timing")
+    s.add_argument("--press", type=int, help="press debounce, ms")
+    s.add_argument("--release", type=int, help="release debounce, ms")
+    s.add_argument("--repress", choices=("on", "off"))
+    s.add_argument("--pulse", type=int, help="re-press release pulse, ms")
+    s.add_argument("--rest", type=int, help="re-press rest level, calibrated")
+    s.add_argument("--rise", type=int, help="re-press rise time, ms")
+    s.add_argument("--min", type=int, help="re-press minimum time, ms")
+    s.add_argument("--no-save", action="store_true", help="apply only; `save` keeps it")
+    s.set_defaults(fn=cmd_timing)
     s = sub.add_parser("flags")
     s.add_argument("panel", type=int, choices=range(9))
     s.add_argument("ch", type=int, choices=range(4))

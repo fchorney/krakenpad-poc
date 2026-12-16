@@ -7,14 +7,15 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use krakenpad::{CAL_MAX, GROUP_NAME_LEN, MAX_GROUPS, PadConfig};
+use krakenpad::{CAL_MAX, GROUP_NAME_LEN, MAX_GROUPS, PadConfig, PadSettings};
 use serde::{Deserialize, Serialize};
 
 use crate::groups::{self, CHANNEL_NAMES, Group, Sensors};
 use crate::overview::NAMES;
 
 const FORMAT: &str = "krakenpad";
-const VERSION: u32 = 1;
+/// Older versions aren't read: no pads exist outside development yet.
+const VERSION: u32 = 2;
 
 /// A press and release pair per group. Groups may overlap: they are applied
 /// from the most sensors to the fewest, so the narrower one wins.
@@ -22,6 +23,8 @@ const VERSION: u32 = 1;
 pub struct Preset {
     pub name: String,
     pub entries: Vec<Entry>,
+    /// The pad's timing and footswitch settings, if the preset sets them.
+    pub settings: Option<PadSettings>,
 }
 
 /// The group's sensors are kept here, not looked up by name: the pad a preset
@@ -32,19 +35,29 @@ pub struct Entry {
     pub sensors: Sensors,
     pub press: u16,
     pub release: u16,
+    pub repress: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Threshold {
+    pub panel: usize,
+    pub ch: usize,
+    pub press: u16,
+    pub release: u16,
+    pub repress: u16,
 }
 
 /// What a file holds.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Contents {
-    /// (panel, channel, press, release).
-    pub thresholds: Vec<(usize, usize, u16, u16)>,
+    pub thresholds: Vec<Threshold>,
+    pub settings: Option<PadSettings>,
     pub groups: Vec<Group>,
     pub presets: Vec<Preset>,
 }
 
-/// The built-in sensitivity levels. Untuned placeholders but for Medium, the
-/// firmware's default.
+/// The built-in sensitivity levels, each re-pressing at its own press value.
+/// Untuned placeholders; Medium's press and release are the firmware's defaults.
 pub fn built_in() -> Vec<Preset> {
     [("Low", 950, 925), ("Medium", 930, 905), ("High", 890, 865)]
         .map(|(name, press, release)| Preset {
@@ -54,7 +67,9 @@ pub fn built_in() -> Vec<Preset> {
                 sensors: groups::ALL,
                 press,
                 release,
+                repress: press,
             }],
+            settings: None,
         })
         .into()
 }
@@ -78,10 +93,15 @@ pub fn apply_preset(config: &mut PadConfig, preset: &Preset) {
         for (p, ch) in groups::iter(sensors) {
             let c = &mut config.panels[p].channels[ch];
             if c.populated {
-                c.press = preset.entries[i].press;
-                c.release = preset.entries[i].release;
+                let e = &preset.entries[i];
+                c.press = e.press;
+                c.release = e.release;
+                c.repress = e.repress;
             }
         }
+    }
+    if let Some(s) = preset.settings {
+        config.settings = s;
     }
 }
 
@@ -89,7 +109,7 @@ pub fn apply_preset(config: &mut PadConfig, preset: &Preset) {
 /// the mean of the sensors no narrower group will override, so a config that is
 /// uniform per group comes back exactly. A group with no populated sensor is
 /// left out.
-pub fn capture(name: &str, config: &PadConfig, chosen: &[Group]) -> Preset {
+pub fn capture(name: &str, config: &PadConfig, chosen: &[Group], settings: bool) -> Preset {
     let mut order: Vec<_> = chosen
         .iter()
         .enumerate()
@@ -108,13 +128,49 @@ pub fn capture(name: &str, config: &PadConfig, chosen: &[Group]) -> Preset {
                 sensors,
                 press: spread.press.2,
                 release: spread.release.2,
+                repress: spread.repress.2,
             })
         })
         .collect();
     Preset {
         name: name.into(),
         entries,
+        settings: settings.then_some(config.settings),
     }
+}
+
+/// The preset with its values taken from `config`: the same groups, and the
+/// timing settings if it had them. A group with nothing populated on this pad
+/// keeps the values it had.
+pub fn update(config: &PadConfig, preset: &Preset) -> Preset {
+    let chosen: Vec<Group> = preset
+        .entries
+        .iter()
+        .map(|e| Group {
+            name: e.group.clone(),
+            sensors: e.sensors,
+        })
+        .collect();
+    let mut new = capture(&preset.name, config, &chosen, preset.settings.is_some());
+    new.entries = preset
+        .entries
+        .iter()
+        .map(|old| {
+            new.entries
+                .iter()
+                .find(|e| e.group == old.group && e.sensors == old.sensors)
+                .unwrap_or(old)
+                .clone()
+        })
+        .collect();
+    new
+}
+
+/// Whether applying the preset would change anything.
+pub fn differs(config: &PadConfig, preset: &Preset) -> bool {
+    let mut after = *config;
+    apply_preset(&mut after, preset);
+    after != *config
 }
 
 /// How many populated sensors applying the preset would change.
@@ -127,21 +183,28 @@ pub fn changes(config: &PadConfig, preset: &Preset) -> usize {
 }
 
 /// Every sensor's thresholds, fitted or not.
-pub fn thresholds(config: &PadConfig) -> Vec<(usize, usize, u16, u16)> {
+pub fn thresholds(config: &PadConfig) -> Vec<Threshold> {
     groups::iter(groups::ALL)
         .map(|(p, ch)| {
             let c = config.panels[p].channels[ch];
-            (p, ch, c.press, c.release)
+            Threshold {
+                panel: p,
+                ch,
+                press: c.press,
+                release: c.release,
+                repress: c.repress,
+            }
         })
         .collect()
 }
 
 /// Sensor On / Off is left as the pad has it.
-pub fn apply_thresholds(config: &mut PadConfig, list: &[(usize, usize, u16, u16)]) {
-    for &(p, ch, press, release) in list {
-        let c = &mut config.panels[p].channels[ch];
-        c.press = press;
-        c.release = release;
+pub fn apply_thresholds(config: &mut PadConfig, list: &[Threshold]) {
+    for t in list {
+        let c = &mut config.panels[t.panel].channels[t.ch];
+        c.press = t.press;
+        c.release = t.release;
+        c.repress = t.repress;
     }
 }
 
@@ -175,6 +238,8 @@ struct FileData {
     /// Panel name, then channel name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     thresholds: BTreeMap<String, BTreeMap<String, Pair>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pad: Option<FileSettings>,
     #[serde(default, rename = "group", skip_serializing_if = "Vec::is_empty")]
     groups: Vec<FileGroup>,
     #[serde(default, rename = "preset", skip_serializing_if = "Vec::is_empty")]
@@ -186,6 +251,52 @@ struct FileData {
 struct Pair {
     press: u16,
     release: u16,
+    repress: u16,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileSettings {
+    press_debounce_ms: u8,
+    release_debounce_ms: u8,
+    repress: bool,
+    repress_pulse_ms: u8,
+    repress_rest: u16,
+    repress_rise_ms: u8,
+    repress_min_ms: u8,
+}
+
+impl From<PadSettings> for FileSettings {
+    fn from(s: PadSettings) -> Self {
+        FileSettings {
+            press_debounce_ms: s.press_debounce_ms,
+            release_debounce_ms: s.release_debounce_ms,
+            repress: s.repress,
+            repress_pulse_ms: s.repress_pulse_ms,
+            repress_rest: s.repress_rest,
+            repress_rise_ms: s.repress_rise_ms,
+            repress_min_ms: s.repress_min_ms,
+        }
+    }
+}
+
+impl FileSettings {
+    fn check(self) -> Result<PadSettings, String> {
+        let s = PadSettings {
+            press_debounce_ms: self.press_debounce_ms,
+            release_debounce_ms: self.release_debounce_ms,
+            repress: self.repress,
+            repress_pulse_ms: self.repress_pulse_ms,
+            repress_rest: self.repress_rest,
+            repress_rise_ms: self.repress_rise_ms,
+            repress_min_ms: self.repress_min_ms,
+        };
+        if s.is_valid() {
+            Ok(s)
+        } else {
+            Err("a pad setting is out of range".into())
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -202,6 +313,8 @@ struct FilePreset {
     name: String,
     #[serde(rename = "group")]
     groups: Vec<FileEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pad: Option<FileSettings>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -211,6 +324,7 @@ struct FileEntry {
     sensors: Vec<String>,
     press: u16,
     release: u16,
+    repress: u16,
 }
 
 fn sensor_names(s: Sensors) -> Vec<String> {
@@ -242,28 +356,37 @@ fn sensor_set(names: &[String]) -> Result<Sensors, String> {
     })
 }
 
-fn check_pair(press: u16, release: u16, what: &str) -> Result<(), String> {
-    if release < press && press <= CAL_MAX {
-        Ok(())
-    } else {
-        Err(format!(
+fn check_levels(press: u16, release: u16, repress: u16, what: &str) -> Result<(), String> {
+    if release >= press || press > CAL_MAX {
+        return Err(format!(
             "{what}: release {release} must be below press {press}, at most {CAL_MAX}"
-        ))
+        ));
     }
+    if repress < press || repress > CAL_MAX {
+        return Err(format!(
+            "{what}: re-press {repress} must be from press {press} to {CAL_MAX}"
+        ));
+    }
+    Ok(())
 }
 
 pub fn to_yaml(c: &Contents) -> String {
     let mut thresholds: BTreeMap<String, BTreeMap<String, Pair>> = BTreeMap::new();
-    for &(p, ch, press, release) in &c.thresholds {
-        thresholds
-            .entry(NAMES[p].into())
-            .or_default()
-            .insert(CHANNEL_NAMES[ch].into(), Pair { press, release });
+    for t in &c.thresholds {
+        thresholds.entry(NAMES[t.panel].into()).or_default().insert(
+            CHANNEL_NAMES[t.ch].into(),
+            Pair {
+                press: t.press,
+                release: t.release,
+                repress: t.repress,
+            },
+        );
     }
     let data = FileData {
         format: FORMAT.into(),
         version: VERSION,
         thresholds,
+        pad: c.settings.map(FileSettings::from),
         groups: c
             .groups
             .iter()
@@ -285,8 +408,10 @@ pub fn to_yaml(c: &Contents) -> String {
                         sensors: sensor_names(e.sensors),
                         press: e.press,
                         release: e.release,
+                        repress: e.repress,
                     })
                     .collect(),
+                pad: p.settings.map(FileSettings::from),
             })
             .collect(),
     };
@@ -305,13 +430,26 @@ pub fn from_yaml(text: &str) -> Result<Contents, String> {
             data.version
         ));
     }
-    let mut out = Contents::default();
+    let mut out = Contents {
+        settings: data.pad.map(FileSettings::check).transpose()?,
+        ..Default::default()
+    };
     for (panel, channels) in &data.thresholds {
         let p = panel_index(panel)?;
         for (channel, pair) in channels {
-            check_pair(pair.press, pair.release, &format!("{panel} {channel}"))?;
-            out.thresholds
-                .push((p, channel_index(channel)?, pair.press, pair.release));
+            check_levels(
+                pair.press,
+                pair.release,
+                pair.repress,
+                &format!("{panel} {channel}"),
+            )?;
+            out.thresholds.push(Threshold {
+                panel: p,
+                ch: channel_index(channel)?,
+                press: pair.press,
+                release: pair.release,
+                repress: pair.repress,
+            });
         }
     }
     out.thresholds.sort_unstable();
@@ -336,17 +474,20 @@ pub fn from_yaml(text: &str) -> Result<Contents, String> {
         }
         let mut entries = Vec::new();
         for e in p.groups {
-            check_pair(e.press, e.release, &format!("preset \"{}\"", p.name))?;
+            let what = format!("preset \"{}\"", p.name);
+            check_levels(e.press, e.release, e.repress, &what)?;
             entries.push(Entry {
                 sensors: sensor_set(&e.sensors)?,
                 group: e.name,
                 press: e.press,
                 release: e.release,
+                repress: e.repress,
             });
         }
         out.presets.push(Preset {
             name: p.name,
             entries,
+            settings: p.pad.map(FileSettings::check).transpose()?,
         });
     }
     Ok(out)
@@ -382,6 +523,7 @@ mod tests {
             sensors,
             press,
             release: press - 10,
+            repress: press,
         }
     }
 
@@ -394,6 +536,7 @@ mod tests {
                 entry(groups::ALL, 900),
                 entry(groups::panel(1), 800),
             ],
+            settings: None,
         };
         let mut c = PadConfig::default();
         c.panels[2].channels[0].populated = false;
@@ -410,16 +553,33 @@ mod tests {
         let mut c = PadConfig::default();
         groups::apply(&mut c, groups::panel(1), groups::Edit::Press(870));
         let chosen = [group("Up", groups::panel(1)), group("All", groups::ALL)];
-        let p = capture("mine", &c, &chosen);
+        let p = capture("mine", &c, &chosen, true);
         assert_eq!(p.entries[0].group, "All");
         assert_eq!(p.entries[0].press, 930, "Up doesn't drag All's mean down");
         assert_eq!(p.entries[1].press, 870);
         assert_eq!(changes(&c, &p), 0);
         assert_eq!(
-            changes(&c, &capture("m", &c, &chosen[1..])),
+            changes(&c, &capture("m", &c, &chosen[1..], false)),
             36,
             "All alone: the mean"
         );
+    }
+
+    #[test]
+    fn updating_keeps_the_groups_and_takes_the_values() {
+        let mut c = PadConfig::default();
+        let chosen = [group("Up", groups::panel(1)), group("All", groups::ALL)];
+        let old = capture("mine", &c, &chosen, false);
+        groups::apply(&mut c, groups::ALL, groups::Edit::Press(950));
+        groups::apply(&mut c, groups::panel(1), groups::Edit::Press(870));
+        let new = update(&c, &old);
+        assert_eq!(new.settings, None);
+        assert_eq!(changes(&c, &new), 0);
+        assert_eq!(new.entries.len(), 2);
+        for p in &mut c.panels[1].channels {
+            p.populated = false;
+        }
+        assert_eq!(update(&c, &new).entries, new.entries, "Up keeps its values");
     }
 
     #[test]
@@ -427,8 +587,11 @@ mod tests {
         let mut c = PadConfig::default();
         c.panels[1].channels[2].press = 870;
         c.panels[1].channels[2].release = 865;
+        c.panels[1].channels[2].repress = 990;
+        c.settings.release_debounce_ms = 8;
         let contents = Contents {
             thresholds: thresholds(&c),
+            settings: Some(c.settings),
             groups: vec![group("Ups", groups::panel(1))],
             presets: built_in(),
         };
@@ -458,16 +621,20 @@ mod tests {
 
     #[test]
     fn bad_files_are_refused() {
-        let head = "format: krakenpad\nversion: 1\n";
+        let head = "format: krakenpad\nversion: 2\n";
         for (text, part) in [
-            ("format: x\nversion: 1".to_string(), "not a KrakenPad"),
-            ("format: krakenpad\nversion: 2".to_string(), "version 2"),
+            ("format: x\nversion: 2".to_string(), "not a KrakenPad"),
+            ("format: krakenpad\nversion: 3".to_string(), "version 3"),
             (
-                format!("{head}thresholds: {{ UL: {{ S: {{ press: 5, release: 5 }} }} }}"),
+                format!(
+                    "{head}thresholds: {{ UL: {{ S: {{ press: 5, release: 5, repress: 9 }} }} }}"
+                ),
                 "below press",
             ),
             (
-                format!("{head}thresholds: {{ XX: {{ S: {{ press: 9, release: 5 }} }} }}"),
+                format!(
+                    "{head}thresholds: {{ XX: {{ S: {{ press: 9, release: 5, repress: 9 }} }} }}"
+                ),
                 "no panel",
             ),
             (

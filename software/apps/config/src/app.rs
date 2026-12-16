@@ -8,7 +8,7 @@ use krakenpad::sim::Simulator;
 
 use crate::sensors::SensorsPage;
 use crate::sim_window::SimWindow;
-use crate::{overview, worker};
+use crate::{overview, timing, worker};
 
 /// Storage key for the Sensors page's Auto view checkbox.
 const AUTO_VIEW_KEY: &str = "sensor-view-auto";
@@ -19,13 +19,15 @@ const PRESETS_KEY: &str = "applied-presets";
 enum Page {
     Overview,
     Sensors,
+    Timing,
     Lights,
     Updates,
 }
 
-const PAGES: [(Page, &str); 4] = [
+const PAGES: [(Page, &str); 5] = [
     (Page::Overview, "Overview"),
     (Page::Sensors, "Sensors"),
+    (Page::Timing, "Timing"),
     (Page::Lights, "Lights"),
     (Page::Updates, "Updates"),
 ];
@@ -87,6 +89,7 @@ impl App {
             // Dev aid with the screenshot: KRAKENPAD_PAGE=sensors opens there.
             page: match std::env::var("KRAKENPAD_PAGE").as_deref() {
                 Ok("sensors") => Page::Sensors,
+                Ok("timing") => Page::Timing,
                 Ok("lights") => Page::Lights,
                 Ok("updates") => Page::Updates,
                 _ => Page::Overview,
@@ -166,6 +169,11 @@ impl eframe::App for App {
                 egui::ScrollArea::vertical().show(ui, |ui| match self.page {
                     Page::Overview => overview::show(ui, &pads, &self.shared.lock().unwrap()),
                     Page::Sensors => {}
+                    Page::Timing => {
+                        if timing::show(ui, &pads) {
+                            self.sensors.forget_undo();
+                        }
+                    }
                     Page::Lights => not_built(ui, "Lights", "LED modes and animations."),
                     Page::Updates => not_built(ui, "Updates", "Master and panel firmware."),
                 });

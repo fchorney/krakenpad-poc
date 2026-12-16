@@ -51,7 +51,7 @@ pub enum Event {
         player: u8,
     },
     /// Where a panel's config now stands, with the CRC of the config the panel
-    /// reported running (compare [`PanelConfig::crc`](crate::PanelConfig::crc)).
+    /// reported running (compare [`PadConfig::panel_crc`](crate::PadConfig::panel_crc)).
     ConfigResult {
         player: u8,
         panel: u8,

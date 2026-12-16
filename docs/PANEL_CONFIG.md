@@ -321,17 +321,56 @@ each): median 0.9 ms, p99 1.6 ms, and **30–34.5 ms when the save triggers a
 sector compaction** (18 of the 8,000). Plan on a save stalling everything for
 up to ~35 ms (`docs/BRINGUP_LOG.md`).
 
-### The master's EEPROM record (decided 2026-10-20, not built)
+## Config version 3 (DECIDED, built and flashed to the first pad 2026-12-16)
+
+The footswitch re-press and the panel debounce became config (the user), and
+the channels were packed to keep the record small. Defined in
+`firmware/shared/panel_config.h`.
+
+**A channel is 4 bytes**, a u32 LE: press (bits 0–9), release (10–19), re-press
+level (20–29), populated (30), enabled (31). The rule is
+`release < press ≤ re-press ≤ 1000`.
+
+**The pad's settings are 8 bytes**, the same for every panel:
+
+| Byte | Setting | Default | Valid |
+|---|---|---|---|
+| 0 | flags, bit 0: re-press on | **off** (~~on~~) | bits 1–7 zero |
+| 1 | press debounce, ms | 2 | any |
+| 2 | release debounce, ms | 10 | any |
+| 3 | re-press release pulse, ms | 1 | ≥ 1 |
+| 4 | re-press rise time, ms | 20 | ≥ 1 |
+| 5 | re-press minimum time, ms | 40 | any |
+| 6–7 | rest level a re-press arrives from, u16 LE, calibrated | 300 | ≤ 1000 |
+
+`'W'` is the version, the panel's four channels, then the settings (25 bytes).
+The master's record and the USB block are the settings once, then nine panels'
+channels (152 bytes).
+
+**DECIDED 2026-12-16: re-press is off by default** (the user). A true factory
+config gets decided once the config programs work.
+
+**DECIDED 2026-12-16: no compatibility with older config versions** (the user):
+no pads exist outside development, so firmware, tools and files handle only the
+current one. ~~A version-2 record was converted at load~~ (removed the same
+day, after the first pad's master had used it). Revisit once pads are in other
+people's hands. A master holding an older record starts on defaults with
+"config was reset".
+
+**Flash the master and the panels together.** A master and panel on different
+versions don't configure each other: the panel stays on what it has.
+
+### The master's EEPROM record (decided 2026-10-20)
 
 | Offset | Size | Field |
 |---|---|---|
 | 0 | 4 | magic `KPCF` |
-| 4 | 1 | config format version, **1** |
+| 4 | 1 | config format version, **3** (~~1, 2~~) |
 | 5 | 2 | sequence number, u16 LE |
-| 7 | 180 | panels 0–8, 20 bytes each: the per-channel part of `'W'` (bytes 1–20, no version byte) |
-| 187 | 4 | CRC-32 (zlib) of bytes 0–186 |
+| 7 | 152 | the pad's settings (8), then panels 0–8, 16 bytes each (~~20 bytes per panel, 180~~) |
+| 159 | 4 | CRC-32 (zlib) of bytes 0–158 |
 
-**191 bytes, stored twice: slot A at EEPROM offset 0, slot B at 512** (of 1,080).
+**163 bytes (~~191~~), stored twice: slot A at EEPROM offset 0, slot B at 512** (of 1,080).
 A save writes the slot holding the older record, with the sequence number + 1.
 At boot the valid record (magic, known version, CRC) with the higher sequence
 number wins, so a power cut mid-save leaves the previous config intact. Neither
@@ -695,7 +734,8 @@ sensors from the user's second pad if needed. Logging plan in
   run 0–250 and its release is one unit below press (the user's
   understanding); one SMX unit is 4 of ours, so press 930 / release 925. A
   config setting (`S` on the master), no build.
-- **Fixed for now** (`PRESS_DEBOUNCE_US`, `RELEASE_DEBOUNCE_US` in
+- **Config since version 3 (2026-12-16)**, with the re-press constants ("Config
+  version 3"). ~~Fixed for now~~ (`PRESS_DEBOUNCE_US`, `RELEASE_DEBOUNCE_US` in
   `firmware/panel/c/main.c`). **Meant to become a pad config field** (the
   user), not editable yet; adding it is a config version bump.
 - The self-test's INT pulses bypass it (they are 2 ms themselves).

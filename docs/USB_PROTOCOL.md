@@ -331,8 +331,8 @@ byte 0 is a code saying which one it is; the tables below give the rest.
 | Code | Command | Request payload | Response (`resp`) |
 |---|---|---|---|
 | 0x01 | Device info | — | below |
-| 0x02 | Get config | — | config version u8, then the 180-byte panel config block of the EEPROM record (`docs/PANEL_CONFIG.md`). Version 2 (2026-10-22): thresholds in calibrated units 0–1000 |
-| 0x03 | Set config | config version u8 + 180-byte block | status u8: 0 saved, 1 unknown version, 2 invalid (+ panel u8, channel u8 of the first bad value). Saved = in EEPROM and being pushed; each panel's outcome follows as a *config result* event |
+| 0x02 | Get config | — | config version u8, then the 152-byte config block of the EEPROM record: pad settings, then nine panels (`docs/PANEL_CONFIG.md` → "Config version 3"; ~~180 bytes~~, 2026-12-16). Thresholds in calibrated units 0–1000 |
+| 0x03 | Set config | config version u8 + 152-byte block | status u8: 0 saved, 1 unknown version, 2 invalid (+ panel u8, channel u8 of the first bad value; `0xFF 0xFF` = a pad setting). Saved = in EEPROM and being pushed; each panel's outcome follows as a *config result* event |
 | 0x04 | Pad status | — | per panel 0–8, 12 bytes: present u8, last reply age ms u16 (0xFFFF = never), polls answered % u8, CRC errors u16, config state u8 (*config result* codes), panel build tag u32, termination switch u8 |
 | 0x05 | Telemetry stream | on u8, mode u8 (0 raw) | status u8 |
 | 0x06 | Reset config | — | status u8. Defaults saved and pushed; results follow as events |

@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::config::{BLOCK_LEN, CONFIG_VERSION, PANEL_LEN, PadConfig, PanelConfig};
+use crate::config::{BLOCK_LEN, CONFIG_VERSION, PANEL_LEN, PadConfig, SET_LEN};
 use crate::error::{Error, Result};
 use crate::groups::GROUPS_LEN;
 use crate::protocol::{
@@ -147,7 +147,7 @@ impl FakeMaster {
     }
 
     fn config_result(&mut self, panel: usize, state: u8) {
-        let crc = PanelConfig::from_bytes(&self.config[panel * PANEL_LEN..]).map_or(0, |p| p.crc());
+        let crc = PadConfig::from_bytes(&self.config).map_or(0, |c| c.panel_crc(panel));
         let mut e = vec![evt::CONFIG_RESULT, panel as u8, state];
         e.extend(crc.to_le_bytes());
         self.event(&e);
@@ -245,16 +245,18 @@ impl FakeMaster {
         if a.len() != 1 + BLOCK_LEN {
             return self.send(KIND_RESP, txn, &[RESP_ERROR, code, 2]);
         }
-        for p in 0..9 {
-            let bad = PanelConfig::from_bytes(&a[1 + p * PANEL_LEN..])
-                .map(|pc| pc.channels.iter().position(|c| !c.is_valid()))
-                .unwrap_or(Some(0));
-            if let Some(ch) = bad {
-                return self.send(KIND_RESP, txn, &[code, 2, p as u8, ch as u8]);
-            }
+        let Some(new) = PadConfig::from_bytes(&a[1..]).filter(|c| c.settings.is_valid()) else {
+            return self.send(KIND_RESP, txn, &[code, 2, 0xFF, 0xFF]);
+        };
+        if let Some((p, ch)) = new.first_invalid() {
+            return self.send(KIND_RESP, txn, &[code, 2, p as u8, ch as u8]);
         }
         let apply = code == cmd::APPLY_CONFIG;
-        let panel = |block: &[u8], p: usize| block[p * PANEL_LEN..(p + 1) * PANEL_LEN].to_vec();
+        // What one panel is sent: its channels and the pad's settings.
+        let panel = |block: &[u8], p: usize| {
+            let at = SET_LEN + p * PANEL_LEN;
+            [&block[at..at + PANEL_LEN], &block[..SET_LEN]].concat()
+        };
         // As the master: answering panels drop to waiting, then the response,
         // then each panel confirms once its push comes round.
         let owed: Vec<usize> = (0..9)

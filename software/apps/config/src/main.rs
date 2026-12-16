@@ -10,6 +10,7 @@ mod overview;
 mod presets;
 mod sensors;
 mod sim_window;
+mod timing;
 mod worker;
 
 use eframe::egui;
@@ -41,8 +42,8 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(title)
-            .with_inner_size([1200.0, 860.0])
-            .with_min_inner_size([1050.0, 700.0]),
+            .with_inner_size([1250.0, 860.0])
+            .with_min_inner_size([1150.0, 700.0]),
         ..Default::default()
     };
     eframe::run_native(

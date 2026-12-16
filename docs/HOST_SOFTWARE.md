@@ -363,7 +363,7 @@ below:
 - **Layout, built 2026-12-16:** selectors and group creator above the
   sliders; the Selection row is always there, so nothing jumps; only the group
   rows scroll; panels shrink with the window's height. Window 1200 × 860,
-  minimum 1050 × 700 (~~1000~~, widened for the value boxes).
+  minimum 1150 × 700 (~~1000~~, ~~1050~~, widened for the value boxes).
   The user is happy with it (2026-12-16). **Resizing, horizontal especially,
   is left for the end**, once the layout has stopped changing.
 
@@ -432,6 +432,26 @@ doesn't count. Kept on this PC, per pad; a loaded file or an Undo resets it.
 drawn by egui~~), so it looks and behaves like every other program's. On Linux it
 uses the desktop portal and falls back to **zenity**. Under `cage` on the dancebox
 there is likely no portal, so zenity will need installing; not tried.
+
+**Footswitch and timing settings, built 2026-12-16** (config version 3; tests
+and the simulator; flashed to the first pad the same day, not yet tried there).
+- **DECIDED 2026-12-16: the re-press level is per sensor**, like press and
+  release; **the release pulse, the on/off switch and the press and release
+  debounce are per pad.** The rest level, rise time and minimum time are per pad
+  too, under "Advanced".
+- **DECIDED 2026-12-16: re-press is never below press.** Raising press past it
+  takes it along.
+- **Sensors page:** a third value box, and an orange marker above each slider,
+  dragged from just above the track. All moves it keeping differences; other
+  groups set it.
+- **Timing page:** one column per pad, saving like every other edit.
+- **Presets** carry a re-press level per group and, if ticked, the timing
+  settings. **Config files** carry both (file version 2; ~~version 1 files
+  still load~~ only 2 is read, 2026-12-16). **DECIDED 2026-12-16: a built-in preset's
+  re-press level is its own press value** (Low 950, Medium 930, High 890;
+  ~~960~~). They set no timing. The firmware's default stays 960.
+- **Update** in a saved preset's menu (the user, 2026-12-16) takes this pad's
+  values for the preset's own groups, and its timing if the preset had it.
 
 **UI decisions** (the user, 2026-10-27):
 - **DECIDED: a sidebar of sections** (e.g. Overview, Sensors, Lights,

@@ -5,8 +5,8 @@
 // and is in git history before 2026-10-18.
 //
 //   Core 0  FSR sampling loop: hysteresis + persistence, then a panel
-//           debounce (2 ms press, 10 ms release) and the footswitch re-press
-//           (REPRESS_*) -> INT_OUT. Nothing else
+//           debounce and the footswitch re-press
+//           (both config) -> INT_OUT. Nothing else
 //           runs here, so the press path never waits behind the bus or the LEDs.
 //   Core 1  RS-485 responder, LED rendering (PIO fed by DMA, so a paint never
 //           blocks a reply), SENSE_12V filter, USB console.
@@ -82,36 +82,25 @@ static const char *FSR_NAME[NUM_FSR] = {"South", "West", "North", "East"};
 // edges (the user, 2026-10-22): the OR of the channels must hold a new state
 // this long before INT follows it. At panel level, weight passing from one
 // sensor to another doesn't release the panel. A constant delay, so a game's
-// global offset absorbs the press side. Release raised to 6 ms (the user,
-// 2026-11-26): short unloads during a held step re-pressed. Then to 10 ms
-// (the user, 2026-11-30): on 6 ms the re-presses piled up at dips of 6-8 ms
-// (landing bounces and mid-step dips). Fixed for now; meant to become a pad
-// config field (docs/PANEL_CONFIG.md → "Press debounce").
-#define PRESS_DEBOUNCE_US      2000
-#define RELEASE_DEBOUNCE_US    10000
-
+// global offset absorbs the press side. Config since version 3 (2026-12-16),
+// default 2 ms press and 10 ms release (docs/PANEL_CONFIG.md → "Press
+// debounce" for how those were arrived at).
+//
 // Re-press: the other foot on the same arrow (a footswitch) while the panel is
 // still pressed (the user, 2026-12-09; simulated offline on that day's session,
 // docs/BRINGUP_LOG.md). The panel-level OR can't see a footswitch: the second
 // foot lands before every channel has been under release for the debounce, so
 // two notes became one press. Rule: a channel that is not carrying the press
-// *arrives* (reaches REPRESS_CAL, having been under REPRESS_FROM_CAL within the
-// last REPRESS_RISE_US: a fast rise from rest, a foot landing) while a channel
-// that was carrying it has *lifted* (fallen under its release threshold). Then
-// INT is released for REPRESS_PULSE_US and pressed again, so the game sees a
-// second tap. A slow rise, or an arrival with nothing lifted, just joins the
-// press. Not within REPRESS_MIN_US of the press (or the last re-press) starting:
-// a landing loads the sensors one after another. No upper limit: a footswitch
-// can follow a hold (the user). The re-press level is above the press threshold
-// on purpose: arrivals rise ~0 -> 990 in under 10 ms, so 960 costs well under a
-// millisecond and filters partial loads (offline: false re-presses on U/L/R
-// 26 -> 7, every D merge still split). Constants for now; a config field if it
-// works.
-#define REPRESS_CAL            960
-#define REPRESS_FROM_CAL       300
-#define REPRESS_RISE_US        20000
-#define REPRESS_MIN_US         40000
-#define REPRESS_PULSE_US       1000
+// *arrives* (reaches its re-press level, having been under the rest level
+// within the last rise time: a fast rise from rest, a foot landing) while a
+// channel that was carrying it has *lifted* (fallen under its release
+// threshold). Then INT is released for the pulse time and pressed again, so the
+// game sees a second tap. A slow rise, or an arrival with nothing lifted, just
+// joins the press. Not within the minimum time of the press (or the last
+// re-press) starting: a landing loads the sensors one after another. No upper
+// limit: a footswitch can follow a hold (the user). The re-press level is per
+// channel and at or above its press threshold; the rest is per pad. All config
+// (firmware/shared/panel_config.h has the defaults).
 
 #define LED_FALLBACK_MS   100   // no 'L' for this long -> normal mode goes dark
 #define LED_REFRESH_MS    16
@@ -246,6 +235,7 @@ static uint8_t g_dip = 15;   // read once at boot
 typedef struct {
     uint16_t press[NUM_FSR];              // calibrated
     uint16_t rel[NUM_FSR];
+    uint16_t repress[NUM_FSR];
     bool     active[NUM_FSR];             // populated && enabled: detects presses
     uint8_t  wire[KP_PANEL_CFG_LEN];      // as received, for the 'w' CRC
 } panel_cfg_t;
@@ -261,35 +251,46 @@ static bool g_configured = false;         // a 'W' accepted since boot (core 1)
 typedef struct {
     uint16_t press[NUM_FSR];              // raw counts
     uint16_t rel[NUM_FSR];
-    uint16_t repress[NUM_FSR];            // re-press arrival level (REPRESS_CAL, or press if higher)
-    uint16_t rest[NUM_FSR];               // REPRESS_FROM_CAL
+    uint16_t repress[NUM_FSR];            // re-press arrival level
+    uint16_t rest[NUM_FSR];               // a re-press arrives from under this
     bool     active[NUM_FSR];
+    bool     repress_on;
+    uint32_t press_us, release_us;        // panel debounce
+    uint32_t pulse_us, rise_us, min_us;   // re-press timing
 } thresholds_t;
 static thresholds_t g_thr_copy[2];
 static const thresholds_t *volatile g_thr = &g_thr_copy[0];
 
 static void thresholds_rebuild(void) {
     thresholds_t *next = (g_thr == &g_thr_copy[0]) ? &g_thr_copy[1] : &g_thr_copy[0];
+    const uint8_t *set = g_cfg.wire + KP_CHANNELS_LEN;
+    next->repress_on = set[KP_SET_FLAGS] & KP_SET_REPRESS_ON;
+    next->press_us   = set[KP_SET_PRESS_MS] * 1000u;
+    next->release_us = set[KP_SET_RELEASE_MS] * 1000u;
+    next->pulse_us   = set[KP_SET_PULSE_MS] * 1000u;
+    next->rise_us    = set[KP_SET_RISE_MS] * 1000u;
+    next->min_us     = set[KP_SET_MIN_MS] * 1000u;
     for (int i = 0; i < NUM_FSR; i++) {
         next->press[i]  = kp_cal_to_raw(g_cfg.press[i], g_tare[i]);
         next->rel[i]    = kp_cal_to_raw(g_cfg.rel[i], g_tare[i]);
-        uint16_t rp = g_cfg.press[i] > REPRESS_CAL ? g_cfg.press[i] : REPRESS_CAL;
-        next->repress[i] = kp_cal_to_raw(rp, g_tare[i]);
-        next->rest[i]    = kp_cal_to_raw(REPRESS_FROM_CAL, g_tare[i]);
+        next->repress[i] = kp_cal_to_raw(g_cfg.repress[i], g_tare[i]);
+        next->rest[i]    = kp_cal_to_raw(kp_get_u16(set + KP_SET_REST), g_tare[i]);
         next->active[i] = g_cfg.active[i];
     }
     __dmb();   // the copy is complete before core 0 can see the pointer
     g_thr = next;
 }
 
-// `wire` is one panel's 20 bytes, already checked by kp_panel_cfg_bad_channel().
+// `wire` is one panel's 24 bytes, its channels and settings already checked.
 static void config_apply(const uint8_t *wire) {
     memcpy(g_cfg.wire, wire, KP_PANEL_CFG_LEN);
     for (int i = 0; i < NUM_FSR; i++) {
         const uint8_t *ch = wire + i * KP_CH_LEN;
-        g_cfg.press[i]  = kp_get_u16(ch);
-        g_cfg.rel[i]    = kp_get_u16(ch + 2);
-        g_cfg.active[i] = (ch[4] & (KP_CH_POPULATED | KP_CH_ENABLED)) ==
+        kp_channel_t c = kp_channel_get(ch);
+        g_cfg.press[i]   = c.press;
+        g_cfg.rel[i]     = c.release;
+        g_cfg.repress[i] = c.repress;
+        g_cfg.active[i] = (c.flags & (KP_CH_POPULATED | KP_CH_ENABLED)) ==
                           (KP_CH_POPULATED | KP_CH_ENABLED);
     }
     thresholds_rebuild();
@@ -330,14 +331,14 @@ static void fsr_loop(void) {
     bool     panel_pending = false;       // the channels disagree with panel_on
     uint32_t panel_pending_since = 0;
     uint16_t floor_run = KP_F_FLOOR_NONE;   // this interval's dip floor
-    // Re-press (see REPRESS_*): per channel, when it was last at rest and how
+    // Re-press (see above): per channel, when it was last at rest and how
     // long it has been at the re-press level; per press, which channels carry
     // it and which of those have lifted.
     uint32_t rest_at[NUM_FSR]   = {0};
     uint8_t  high_run[NUM_FSR]  = {0};
     uint8_t  carry = 0, lifted = 0;
     uint32_t carry_since = 0;
-    bool     pulse = false;               // INT forced released for REPRESS_PULSE_US
+    bool     pulse = false;               // INT forced released for a re-press
     uint32_t pulse_since = 0;
 
     while (true) {
@@ -361,7 +362,7 @@ static void fsr_loop(void) {
             }
             if (high_run[i] >= FSR_PERSISTENCE) {
                 high |= (uint8_t)(1u << i);
-                if (now - rest_at[i] <= REPRESS_RISE_US) fast |= (uint8_t)(1u << i);
+                if (now - rest_at[i] <= cfg->rise_us) fast |= (uint8_t)(1u << i);
             }
             int32_t above = (int32_t)v - (int32_t)g_tare[i];
             if (above > peak) peak = above;
@@ -385,7 +386,7 @@ static void fsr_loop(void) {
             panel_pending = true;
             panel_pending_since = now;
         } else if (now - panel_pending_since >=
-                   (raw_on ? PRESS_DEBOUNCE_US : RELEASE_DEBOUNCE_US)) {
+                   (raw_on ? cfg->press_us : cfg->release_us)) {
             panel_on = raw_on;
             panel_pending = false;
         }
@@ -398,7 +399,7 @@ static void fsr_loop(void) {
         if (panel_on) {
             lifted |= carry & (uint8_t)~(mask | high);   // carried it, now under release
             uint8_t arrive = fast & (uint8_t)~carry;
-            if (arrive && lifted && now - carry_since >= REPRESS_MIN_US) {
+            if (cfg->repress_on && arrive && lifted && now - carry_since >= cfg->min_us) {
                 pulse = true; pulse_since = now;
                 carry = mask | arrive; lifted = 0; carry_since = now;
             } else {
@@ -407,7 +408,7 @@ static void fsr_loop(void) {
         } else {
             carry = 0; lifted = 0;
         }
-        if (pulse && now - pulse_since >= REPRESS_PULSE_US) pulse = false;
+        if (pulse && now - pulse_since >= cfg->pulse_us) pulse = false;
 
         if (g_floor_reset) { floor_run = KP_F_FLOOR_NONE; g_floor_reset = false; }
         if (panel_on && peak < (int32_t)floor_run) floor_run = (uint16_t)peak;
@@ -712,7 +713,8 @@ static void rs485_handle(uint8_t cmd, uint8_t addr, const uint8_t *pay, uint8_t 
         uint8_t status;
         if (len >= 1 && pay[0] != KP_CONFIG_VERSION)
             status = KP_WACK_UNKNOWN_VERSION;
-        else if (len != KP_W_LEN || kp_panel_cfg_bad_channel(pay + 1) >= 0)
+        else if (len != KP_W_LEN || kp_panel_cfg_bad_channel(pay + 1) >= 0 ||
+                 !kp_settings_valid(pay + 1 + KP_CHANNELS_LEN))
             status = KP_WACK_INVALID;
         else
             status = KP_WACK_APPLIED;
@@ -950,12 +952,18 @@ static void status(void) {
            (unsigned long)rs_cfg_rejected);
     const thresholds_t *thr = g_thr;
     for (int i = 0; i < NUM_FSR; i++) {
-        uint8_t fl = g_cfg.wire[i * KP_CH_LEN + 4];
-        printf("    %-5s press %4u release %4u (raw %4u / %4u)  %s%s\n", FSR_NAME[i],
-               g_cfg.press[i], g_cfg.rel[i], thr->press[i], thr->rel[i],
+        uint8_t fl = kp_channel_get(g_cfg.wire + i * KP_CH_LEN).flags;
+        printf("    %-5s press %4u release %4u re-press %4u (raw %4u / %4u / %4u)  %s%s\n",
+               FSR_NAME[i], g_cfg.press[i], g_cfg.rel[i], g_cfg.repress[i],
+               thr->press[i], thr->rel[i], thr->repress[i],
                fl & KP_CH_POPULATED ? "populated" : "NOT populated",
                fl & KP_CH_ENABLED ? "" : ", disabled");
     }
+    const uint8_t *set = g_cfg.wire + KP_CHANNELS_LEN;
+    printf("    debounce %u / %u ms; re-press %s, pulse %u ms, rest %u, rise %u ms, min %u ms\n",
+           set[KP_SET_PRESS_MS], set[KP_SET_RELEASE_MS],
+           thr->repress_on ? "on" : "OFF", set[KP_SET_PULSE_MS],
+           kp_get_u16(set + KP_SET_REST), set[KP_SET_RISE_MS], set[KP_SET_MIN_MS]);
     printf("  bus       : %lu frames, %lu crc, %lu uart, %lu overrun, %lu turnaround,"
            " %lu timeout, %lu 'F', %lu 'L'\n",
            (unsigned long)rs_frames, (unsigned long)rs_crc_errs,

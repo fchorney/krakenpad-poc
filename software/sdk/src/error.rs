@@ -14,8 +14,11 @@ pub enum Error {
     Protocol(&'static str),
     /// The master refused the command.
     Device { command: u8, reason: DeviceError },
-    /// A channel breaks `release < press <= 1000`. Checked before sending.
+    /// A channel breaks `release < press <= repress <= 1000`. Checked before
+    /// sending.
     InvalidConfig { panel: u8, channel: u8 },
+    /// A pad setting is out of range.
+    InvalidSettings,
     /// The master speaks another config format version.
     ConfigVersion { master: u8, sdk: u8 },
     /// More than [`MAX_GROUPS`](crate::MAX_GROUPS) sensor groups, or a name
@@ -64,7 +67,7 @@ impl fmt::Display for Error {
             Error::InvalidConfig { panel, channel } => {
                 write!(
                     f,
-                    "panel {panel} channel {channel}: release must be below press, press at most 1000"
+                    "panel {panel} channel {channel}: needs release < press <= re-press <= 1000"
                 )
             }
             Error::ConfigVersion { master, sdk } => {
@@ -73,6 +76,7 @@ impl fmt::Display for Error {
                     "the master speaks config version {master}, this SDK {sdk}"
                 )
             }
+            Error::InvalidSettings => f.write_str("a pad setting is out of range"),
             Error::InvalidGroups => f.write_str("too many sensor groups, or a name too long"),
             Error::SaveFailed => f.write_str("config sent, but the master could not save it"),
         }

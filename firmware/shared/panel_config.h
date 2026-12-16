@@ -8,8 +8,8 @@
 // the include path. test/ checks it on the host.
 //
 // Bus format: docs/RS485_PROTOCOL.md → 'W' and 'w'. The master's EEPROM record
-// and the USB config block hold the same 20 bytes per panel
-// (docs/PANEL_CONFIG.md → "The master's EEPROM record").
+// and the USB config block hold the pad's settings once, then the same channel
+// bytes per panel (docs/PANEL_CONFIG.md → "The master's EEPROM record").
 #ifndef KRAKENPAD_PANEL_CONFIG_H
 #define KRAKENPAD_PANEL_CONFIG_H
 
@@ -19,7 +19,9 @@
 // Bumped on any change to the format, everywhere it travels: 'W', the master's
 // EEPROM record and the USB config report (docs/PANEL_CONFIG.md → "Config
 // versioning"). 2 (2026-10-22): thresholds in calibrated units, not raw counts.
-#define KP_CONFIG_VERSION   2
+// 3 (2026-12-16): channels packed into 4 bytes with a re-press level, and the
+// pad's timing and footswitch settings.
+#define KP_CONFIG_VERSION   3
 
 #define KP_NUM_FSR          4
 #define KP_ADC_MAX          4095
@@ -39,12 +41,40 @@
 #define KP_CH_ENABLED       0x02
 #define KP_DEFAULT_FLAGS    (KP_CH_POPULATED | KP_CH_ENABLED)
 
-// 'W' payload: the version, then per channel (the 'f' order) press u16 LE,
-// release u16 LE, flags u8. The 20 bytes after the version are one panel's
-// entry in the master's EEPROM record and in the USB config block.
-#define KP_CH_LEN           5
-#define KP_PANEL_CFG_LEN    (KP_NUM_FSR * KP_CH_LEN)    // 20
-#define KP_W_LEN            (1 + KP_PANEL_CFG_LEN)      // 21
+// The re-press (footswitch) level: a second foot arrives at or above this.
+// Never below the channel's press threshold.
+#define KP_DEFAULT_REPRESS  960
+
+// One channel, a u32 LE: press in bits 0-9, release 10-19, re-press 20-29,
+// then populated and enabled. 1000 fits in 10 bits.
+#define KP_CH_LEN           4
+#define KP_CHANNELS_LEN     (KP_NUM_FSR * KP_CH_LEN)    // 16
+
+// The pad's settings, the same for every panel: flags (bit 0: re-press on),
+// then in ms the press debounce, release debounce, re-press release pulse,
+// re-press rise time and re-press minimum time, u8 each, then the rest level a
+// re-press arrives from, u16 LE, calibrated.
+#define KP_SET_LEN          8
+#define KP_SET_FLAGS        0
+#define KP_SET_PRESS_MS     1
+#define KP_SET_RELEASE_MS   2
+#define KP_SET_PULSE_MS     3
+#define KP_SET_RISE_MS      4
+#define KP_SET_MIN_MS       5
+#define KP_SET_REST         6
+#define KP_SET_REPRESS_ON   0x01
+#define KP_DEFAULT_PRESS_MS     2
+#define KP_DEFAULT_RELEASE_MS   10
+#define KP_DEFAULT_PULSE_MS     1
+#define KP_DEFAULT_RISE_MS      20
+#define KP_DEFAULT_MIN_MS       40
+#define KP_DEFAULT_REST         300
+
+// What one panel is sent: its channels, then the pad's settings. The 'W'
+// payload is the version and these 24 bytes. The master's copy is the settings
+// once, then nine panels' channels.
+#define KP_PANEL_CFG_LEN    (KP_CHANNELS_LEN + KP_SET_LEN)  // 24
+#define KP_W_LEN            (1 + KP_PANEL_CFG_LEN)          // 25
 
 // 'w' reply: status, the highest version this panel speaks, CRC-32 of the
 // config now in use in 'W' form.
@@ -78,11 +108,53 @@ static inline void kp_put_u16(uint8_t *p, uint16_t v) {
     p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8);
 }
 
-// One channel's 5 bytes: release < press <= 1000, reserved flag bits 0.
+static inline uint32_t kp_get_u32(const uint8_t *p) {
+    return (uint32_t)kp_get_u16(p) | ((uint32_t)kp_get_u16(p + 2) << 16);
+}
+
+typedef struct {
+    uint16_t press, release, repress;
+    uint8_t  flags;                     // KP_CH_POPULATED, KP_CH_ENABLED
+} kp_channel_t;
+
+static inline kp_channel_t kp_channel_get(const uint8_t *ch) {
+    uint32_t v = kp_get_u32(ch);
+    kp_channel_t c;
+    c.press   = (uint16_t)(v & 0x3FFu);
+    c.release = (uint16_t)((v >> 10) & 0x3FFu);
+    c.repress = (uint16_t)((v >> 20) & 0x3FFu);
+    c.flags   = (uint8_t)(v >> 30);
+    return c;
+}
+
+// Values above 1023 would spill into the next field: check them first.
+static inline void kp_channel_put(uint8_t *ch, kp_channel_t c) {
+    uint32_t v = (uint32_t)c.press | ((uint32_t)c.release << 10) |
+                 ((uint32_t)c.repress << 20) | ((uint32_t)c.flags << 30);
+    kp_put_u16(ch, (uint16_t)v);
+    kp_put_u16(ch + 2, (uint16_t)(v >> 16));
+}
+
+// release < press <= re-press <= 1000.
 static inline bool kp_channel_valid(const uint8_t *ch) {
-    uint16_t press = kp_get_u16(ch), rel = kp_get_u16(ch + 2);
-    return rel < press && press <= KP_CAL_MAX &&
-           (ch[4] & (uint8_t)~(KP_CH_POPULATED | KP_CH_ENABLED)) == 0;
+    kp_channel_t c = kp_channel_get(ch);
+    return c.release < c.press && c.press <= c.repress && c.repress <= KP_CAL_MAX;
+}
+
+static inline bool kp_settings_valid(const uint8_t *s) {
+    return (s[KP_SET_FLAGS] & (uint8_t)~KP_SET_REPRESS_ON) == 0 &&
+           s[KP_SET_PULSE_MS] >= 1 && s[KP_SET_RISE_MS] >= 1 &&
+           kp_get_u16(s + KP_SET_REST) <= KP_CAL_MAX;
+}
+
+static inline void kp_settings_default(uint8_t *s) {
+    s[KP_SET_FLAGS]      = 0;   // re-press off (DECIDED 2026-12-16)
+    s[KP_SET_PRESS_MS]   = KP_DEFAULT_PRESS_MS;
+    s[KP_SET_RELEASE_MS] = KP_DEFAULT_RELEASE_MS;
+    s[KP_SET_PULSE_MS]   = KP_DEFAULT_PULSE_MS;
+    s[KP_SET_RISE_MS]    = KP_DEFAULT_RISE_MS;
+    s[KP_SET_MIN_MS]     = KP_DEFAULT_MIN_MS;
+    kp_put_u16(s + KP_SET_REST, KP_DEFAULT_REST);
 }
 
 // Calibrated value -> the lowest raw count whose calibrated value reaches it.
@@ -104,20 +176,23 @@ static inline int16_t kp_raw_to_cal(uint16_t raw, uint16_t tare) {
     return (int16_t)(((int32_t)raw - (int32_t)tare) * KP_CAL_MAX / span);
 }
 
-// One panel's 20 bytes: the first channel that fails, or -1 if all pass.
+// A panel's channel bytes: the first channel that fails, or -1 if all pass.
 static inline int kp_panel_cfg_bad_channel(const uint8_t *cfg) {
     for (int i = 0; i < KP_NUM_FSR; i++)
         if (!kp_channel_valid(cfg + i * KP_CH_LEN)) return i;
     return -1;
 }
 
+static inline void kp_channels_default(uint8_t *cfg) {
+    const kp_channel_t c = {KP_DEFAULT_PRESS, KP_DEFAULT_RELEASE,
+                            KP_DEFAULT_REPRESS, KP_DEFAULT_FLAGS};
+    for (int i = 0; i < KP_NUM_FSR; i++) kp_channel_put(cfg + i * KP_CH_LEN, c);
+}
+
+// All 24 bytes of one panel's config.
 static inline void kp_panel_cfg_default(uint8_t *cfg) {
-    for (int i = 0; i < KP_NUM_FSR; i++) {
-        uint8_t *ch = cfg + i * KP_CH_LEN;
-        kp_put_u16(ch, KP_DEFAULT_PRESS);
-        kp_put_u16(ch + 2, KP_DEFAULT_RELEASE);
-        ch[4] = KP_DEFAULT_FLAGS;
-    }
+    kp_channels_default(cfg);
+    kp_settings_default(cfg + KP_CHANNELS_LEN);
 }
 
 // Standard CRC-32 (zlib / Python's zlib.crc32), a nibble at a time, as the
