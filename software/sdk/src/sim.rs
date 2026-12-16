@@ -28,6 +28,7 @@ use crate::config::{
 use crate::context::{Context, SCAN_INTERVAL};
 use crate::error::Result;
 use crate::fake::{FakeBus, FakeMaster};
+use crate::groups::GROUPS_LEN;
 
 /// Each answering panel sends a sample this often (50 Hz), between the
 /// master's default (~13 Hz per panel) and its fastest (~113 Hz).
@@ -81,6 +82,7 @@ struct SimState {
     plugged: bool,
     /// The master's saved config, kept while it is unplugged, as its EEPROM.
     config: [u8; BLOCK_LEN],
+    groups: [u8; GROUPS_LEN],
     /// Each channel's rest reading, which is also its tare.
     rest: [[u16; NUM_CHANNELS]; NUM_PANELS],
     /// Weight on each channel in calibrated units, 0–1000.
@@ -125,6 +127,7 @@ impl Simulator {
             path: format!("sim:{n}"),
             plugged: false,
             config: PadConfig::default().to_bytes(),
+            groups: [0; GROUPS_LEN],
             rest: [[0; NUM_CHANNELS]; NUM_PANELS],
             load: [[0; NUM_CHANNELS]; NUM_PANELS],
             pressed: [0; NUM_PANELS],
@@ -172,7 +175,7 @@ impl Simulator {
         if plugged && !s.plugged {
             self.shared.connect(s);
         } else if !plugged && s.plugged {
-            s.config = self.shared.bus.with(&s.path, |m| m.config);
+            (s.config, s.groups) = self.shared.bus.with(&s.path, |m| (m.config, m.groups));
             self.shared.bus.unplug(&s.path);
             s.plugged = false;
         }
@@ -215,6 +218,7 @@ impl Shared {
             was_reset: s.pad.config_was_reset,
             high_speed: s.pad.high_speed,
             config: s.config,
+            groups: s.groups,
             ..Default::default()
         };
         self.bus.plug(&s.path, master);

@@ -34,12 +34,12 @@ pub fn show(ui: &mut egui::Ui, pads: &[Pad], shared: &Shared) {
     ui.add_space(12.0);
     egui::CollapsingHeader::new("Event log").show(ui, |ui| {
         egui::ScrollArea::vertical()
-            .max_height(220.0)
+            .max_height(320.0)
             .stick_to_bottom(true)
             .auto_shrink([false, true])
             .show(ui, |ui| {
-                for (t, e) in &shared.events {
-                    ui.monospace(format!("{t:7.2} s  {e:?}"));
+                for (t, line) in &shared.log {
+                    ui.monospace(format!("{t:7.2} s  {line}"));
                 }
             });
     });

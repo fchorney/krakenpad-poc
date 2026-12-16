@@ -10,8 +10,8 @@ use crate::sensors::SensorsPage;
 use crate::sim_window::SimWindow;
 use crate::{overview, worker};
 
-/// Storage key for the named sensor groups.
-const GROUPS_KEY: &str = "sensor-groups";
+/// Storage key for the Sensors page's Auto view checkbox.
+const AUTO_VIEW_KEY: &str = "sensor-view-auto";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -67,8 +67,8 @@ impl App {
             },
             sensors: SensorsPage::new(
                 cc.storage
-                    .and_then(|s| eframe::get_value(s, GROUPS_KEY))
-                    .unwrap_or_default(),
+                    .and_then(|s| eframe::get_value(s, AUTO_VIEW_KEY))
+                    .unwrap_or(true),
             ),
             sim: sim.map(SimWindow::new),
             screenshot: std::env::var("KRAKENPAD_SCREENSHOT").ok(),
@@ -78,7 +78,7 @@ impl App {
 
 impl eframe::App for App {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        eframe::set_value(storage, GROUPS_KEY, &self.sensors.groups);
+        eframe::set_value(storage, AUTO_VIEW_KEY, &self.sensors.auto_view);
     }
 
     /// An edit queued in the last second would otherwise be lost.
@@ -129,9 +129,15 @@ impl eframe::App for App {
                 if !pads.is_empty() {
                     ui.ctx().request_repaint_after(LIVE_REDRAW);
                 }
+                // Sensors lays itself out in the window and scrolls its own
+                // lists; the other pages scroll whole.
+                if self.page == Page::Sensors {
+                    self.sensors.show(ui, &pads);
+                    return;
+                }
                 egui::ScrollArea::vertical().show(ui, |ui| match self.page {
                     Page::Overview => overview::show(ui, &pads, &self.shared.lock().unwrap()),
-                    Page::Sensors => self.sensors.show(ui, &pads),
+                    Page::Sensors => {}
                     Page::Lights => not_built(ui, "Lights", "LED modes and animations."),
                     Page::Updates => not_built(ui, "Updates", "Master and panel firmware."),
                 });

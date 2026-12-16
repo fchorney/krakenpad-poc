@@ -677,6 +677,65 @@ constexpr uint16_t CFG_REC_LEN = CFG_REC_CRC + 4;   // 191
 constexpr uint16_t CFG_SLOT_ADDR[2] = {0, 512};
 static_assert(CFG_SLOT_ADDR[1] + CFG_REC_LEN <= E2END + 1, "slot B must fit the emulated EEPROM");
 
+// Sensor groups: named sets of sensors the config app edits together
+// (docs/HOST_SOFTWARE.md → "Config app"). The master only stores them: they
+// hold no thresholds and nothing here acts on them. Block: count u8, then
+// GRP_MAX entries of (5-byte sensor mask, 20-byte name). Kept like the config,
+// in two slots of their own, between the config's.
+constexpr uint8_t  GRP_VERSION = 1;
+constexpr uint8_t  GRP_MAX = 10;
+constexpr uint16_t GRP_ENTRY_LEN = 5 + 20;
+constexpr uint16_t GRP_BLOCK_LEN = 1 + GRP_MAX * GRP_ENTRY_LEN;   // 251
+constexpr uint8_t  GRP_MAGIC[4] = {'K', 'P', 'G', 'R'};
+constexpr uint16_t GRP_REC_SEQ = 5, GRP_REC_BLOCK = 7, GRP_REC_CRC = GRP_REC_BLOCK + GRP_BLOCK_LEN;
+constexpr uint16_t GRP_REC_LEN = GRP_REC_CRC + 4;   // 262
+constexpr uint16_t GRP_SLOT_ADDR[2] = {200, 712};
+static_assert(CFG_SLOT_ADDR[0] + CFG_REC_LEN <= GRP_SLOT_ADDR[0], "group slot A overlaps config slot A");
+static_assert(GRP_SLOT_ADDR[0] + GRP_REC_LEN <= CFG_SLOT_ADDR[1], "group slot A overlaps config slot B");
+static_assert(CFG_SLOT_ADDR[1] + CFG_REC_LEN <= GRP_SLOT_ADDR[1], "group slot B overlaps config slot B");
+static_assert(GRP_SLOT_ADDR[1] + GRP_REC_LEN <= E2END + 1, "group slot B must fit the emulated EEPROM");
+uint8_t  grp_block[GRP_BLOCK_LEN];   // zeroed: no groups
+uint16_t grp_seq = 0;
+int      grp_slot = -1;
+
+bool grpReadSlot(int slot, uint8_t *rec) {
+  for (uint16_t i = 0; i < GRP_REC_LEN; i++) rec[i] = EEPROM.read(GRP_SLOT_ADDR[slot] + i);
+  return memcmp(rec, GRP_MAGIC, 4) == 0 && getU32(rec + GRP_REC_CRC) == kp_crc32_from(0, rec, GRP_REC_CRC) &&
+         rec[4] == GRP_VERSION && rec[GRP_REC_BLOCK] <= GRP_MAX;
+}
+
+void grpLoad() {
+  static uint8_t rec[2][GRP_REC_LEN];
+  bool ok[2] = {grpReadSlot(0, rec[0]), grpReadSlot(1, rec[1])};
+  int pick = -1;
+  if (ok[0] && ok[1])
+    pick = (int16_t)(kp_get_u16(rec[1] + GRP_REC_SEQ) - kp_get_u16(rec[0] + GRP_REC_SEQ)) > 0 ? 1 : 0;
+  else if (ok[0] || ok[1])
+    pick = ok[0] ? 0 : 1;
+  if (pick < 0) return;
+  memcpy(grp_block, rec[pick] + GRP_REC_BLOCK, GRP_BLOCK_LEN);
+  grp_seq = kp_get_u16(rec[pick] + GRP_REC_SEQ);
+  grp_slot = pick;
+}
+
+// Stalls like cfgSave(): never during gameplay.
+bool grpSave() {
+  static uint8_t rec[GRP_REC_LEN];
+  uint16_t seq = grp_seq + 1;
+  memcpy(rec, GRP_MAGIC, 4);
+  rec[4] = GRP_VERSION;
+  kp_put_u16(rec + GRP_REC_SEQ, seq);
+  memcpy(rec + GRP_REC_BLOCK, grp_block, GRP_BLOCK_LEN);
+  putU32(rec + GRP_REC_CRC, kp_crc32_from(0, rec, GRP_REC_CRC));
+  int slot = (grp_slot == 0) ? 1 : 0;
+  for (uint16_t i = 0; i < GRP_REC_LEN; i++) EEPROM.update(GRP_SLOT_ADDR[slot] + i, rec[i]);
+  for (uint16_t i = 0; i < GRP_REC_LEN; i++)
+    if (EEPROM.read(GRP_SLOT_ADDR[slot] + i) != rec[i]) return false;
+  grp_slot = slot;
+  grp_seq = seq;
+  return true;
+}
+
 // Per panel, numbered as the USB config result event reports it.
 enum : uint8_t {
   CFG_MATCH = 0, CFG_WAITING = 1, CFG_REJECTED_VERSION = 2,
@@ -1527,7 +1586,7 @@ constexpr uint8_t  CMD_DEVICE_INFO = 0x01, CMD_GET_CONFIG = 0x02, CMD_SET_CONFIG
                    CMD_RESET_ANIMATIONS = 0x07, CMD_LED_FRAME = 0x08, CMD_UNDERGLOW = 0x09,
                    CMD_LED_MODE = 0x0A, CMD_SELF_TEST = 0x0B, CMD_ZERO_COUNTERS = 0x0C,
                    CMD_PASSTHROUGH = 0x0D, CMD_BUS_FRAME = 0x0E, CMD_REBOOT_BOOTLOADER = 0x0F,
-                   CMD_CLOCK_PROBE = 0x10;
+                   CMD_CLOCK_PROBE = 0x10, CMD_GET_GROUPS = 0x11, CMD_SET_GROUPS = 0x12;
 // The response to a command that can't be answered in its own format:
 // [RESP_ERROR, command code, reason].
 constexpr uint8_t  RESP_ERROR = 0x7F;
@@ -1715,7 +1774,8 @@ void vndCommand(uint8_t txn, const uint8_t *m, uint16_t len) {
     if (cfg_was_reset) { uint8_t e = EVT_CONFIG_RESET; vndEvent(&e, 1); }
   }
 
-  static uint8_t r[2 + CFG_BLOCK_LEN];   // the longest response: Get config
+  static uint8_t r[2 + GRP_BLOCK_LEN];   // the longest response: Get groups
+  static_assert(GRP_BLOCK_LEN >= CFG_BLOCK_LEN, "Get config must fit too");
   r[0] = code;
   switch (code) {
     case CMD_DEVICE_INFO: {
@@ -1874,6 +1934,20 @@ void vndCommand(uint8_t txn, const uint8_t *m, uint16_t len) {
       putU32(r + 9, vnd_rx_us);
       putU32(r + 13, micros());
       vndRespond(txn, r, 17);
+      break;
+    case CMD_GET_GROUPS:
+      r[1] = GRP_VERSION;
+      memcpy(r + 2, grp_block, GRP_BLOCK_LEN);
+      vndRespond(txn, r, 2 + GRP_BLOCK_LEN);
+      break;
+    case CMD_SET_GROUPS:
+      // Status: 0 saved, 1 unknown version, 2 too many, 3 read-back failed.
+      if (n >= 1 && a[0] != GRP_VERSION) { r[1] = 1; vndRespond(txn, r, 2); break; }
+      if (n != 1 + GRP_BLOCK_LEN) { vndError(txn, code, ERR_LENGTH); break; }
+      if (a[1] > GRP_MAX) { r[1] = 2; vndRespond(txn, r, 2); break; }
+      memcpy(grp_block, a + 1, GRP_BLOCK_LEN);
+      r[1] = grpSave() ? 0 : 3;
+      vndRespond(txn, r, 2);
       break;
     case CMD_RESET_ANIMATIONS:   // waits on the animation design
     case CMD_UNDERGLOW:          // deferred (docs/UNDERGLOW.md)
@@ -2333,6 +2407,7 @@ void setup() {
 
   for (int i = 0; i < NUM_PANELS; i++) cfg_state[i] = CFG_ABSENT;
   cfgLoad();
+  grpLoad();
   if (cfg_was_reset) {
     Serial.println("config: NO valid saved config, running on defaults (`c` to see, `save` to keep)");
   } else {

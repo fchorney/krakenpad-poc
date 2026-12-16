@@ -338,6 +338,10 @@ number wins, so a power cut mid-save leaves the previous config intact. Neither
 valid → defaults and the "config was reset" flag. The emulation skips
 unchanged bytes, so a save costs little wear.
 
+The sensor groups (2026-12-16, `docs/HOST_SOFTWARE.md` → "Config app") have
+their own record of 262 bytes, same two-slot scheme, at offsets 200 and 712.
+They are not part of the config, and "Reset config" leaves them.
+
 Version 1 holds only the nine panel configs. Rest baselines, auto-calibration
 values, the underglow idle colour and other pad-wide settings each arrive with
 a version bump when they are built. Among them: the **underglow byte order**

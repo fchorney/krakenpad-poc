@@ -1,9 +1,11 @@
 //! Sensor groups (`docs/HOST_SOFTWARE.md` → "Config app"): named sets of
 //! sensors that one slider edits together. A group owns no values; they stay
-//! per sensor, as the master keeps them, so groups may overlap freely.
+//! per sensor, as the master keeps them, so groups may overlap freely. The
+//! custom ones are stored on the pad.
 
 use krakenpad::{CAL_MAX, NUM_CHANNELS, NUM_PANELS, PadConfig};
-use serde::{Deserialize, Serialize};
+
+pub use krakenpad::SensorGroup as Group;
 
 /// A set of sensors: bit `panel * 4 + channel`.
 pub type Sensors = u64;
@@ -41,29 +43,21 @@ pub fn iter(s: Sensors) -> impl Iterator<Item = (usize, usize)> {
         .map(|i| (i / NUM_CHANNELS, i % NUM_CHANNELS))
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Group {
-    pub name: String,
-    pub sensors: Sensors,
-}
-
-impl Group {
-    fn new(name: &str, sensors: Sensors) -> Self {
-        Group {
-            name: name.into(),
-            sensors,
-        }
+fn group(name: &str, sensors: Sensors) -> Group {
+    Group {
+        name: name.into(),
+        sensors,
     }
 }
 
 /// The simple view: the stock app's normal-mode sliders, plus All.
 pub fn built_in() -> Vec<Group> {
     vec![
-        Group::new("All", ALL),
-        Group::new("Up", panel(1)),
-        Group::new("Center", panel(4)),
-        Group::new("Cardinals (L, R, D)", panels(&[3, 5, 7])),
-        Group::new("Corners", panels(&[0, 2, 6, 8])),
+        group("All", ALL),
+        group("Up", panel(1)),
+        group("Center", panel(4)),
+        group("Cardinals (L, R, D)", panels(&[3, 5, 7])),
+        group("Corners", panels(&[0, 2, 6, 8])),
     ]
 }
 
@@ -102,38 +96,62 @@ pub fn spread(config: &PadConfig, s: Sensors) -> Option<Spread> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edit {
-    /// Every sensor's press threshold to this; releases pushed down if needed.
+    /// Every sensor's press threshold to this, typed: a release in the way
+    /// is pushed just below it.
     Press(u16),
-    /// Every sensor's release threshold to this; presses pushed up if needed.
+    /// Every sensor's release threshold to this, typed: a press in the way
+    /// is pushed just above it.
     Release(u16),
-    /// Both thresholds of every sensor moved by this, keeping differences.
+    /// Every sensor's press dragged to this, stopping just above its release.
+    DragPress(u16),
+    /// Every sensor's release dragged to this, stopping just below its press.
+    DragRelease(u16),
+    /// Every sensor's press moved by this, keeping their differences.
+    MovePress(i32),
+    /// Every sensor's release moved by this, keeping their differences.
+    MoveRelease(i32),
+    /// Both thresholds of every sensor moved by this.
     Shift(i32),
 }
 
 /// Applies an edit to the populated sensors of a set, keeping each valid
-/// (`release < press <= 1000`).
+/// (`release < press <= 1000`). A move that runs a threshold into its partner
+/// carries it along at the gap the sensor had. A move stops for the whole set when any
+/// sensor reaches a limit, so differences are never squashed.
 pub fn apply(config: &mut PadConfig, s: Sensors, edit: Edit) {
     let max = CAL_MAX as i32;
-    for (p, ch) in iter(s) {
+    let populated: Vec<(usize, usize)> = iter(s)
+        .filter(|&(p, ch)| config.panels[p].channels[ch].populated)
+        .collect();
+    // How far the whole set can move: down to the lowest release reaching 0,
+    // up to the highest press reaching 1000.
+    let chan = |&(p, ch): &(usize, usize)| config.panels[p].channels[ch];
+    let down = -(populated.iter().map(|i| chan(i).release as i32).min()).unwrap_or(0);
+    let up = max - (populated.iter().map(|i| chan(i).press as i32).max()).unwrap_or(max);
+    for (p, ch) in populated {
         let c = &mut config.panels[p].channels[ch];
-        if !c.populated {
-            continue;
-        }
-        let (mut press, mut release) = (c.press as i32, c.release as i32);
-        match edit {
-            Edit::Press(v) => {
-                press = (v as i32).clamp(1, max);
-                release = release.min(press - 1);
-            }
-            Edit::Release(v) => {
-                release = (v as i32).clamp(0, max - 1);
-                press = press.max(release + 1);
-            }
+        let (press, release) = (c.press as i32, c.release as i32);
+        let gap = (press - release).max(1);
+        let pressed_to = |v: i32, gap: i32| {
+            let v = v.clamp(1, max);
+            (v, release.min(v - gap).max(0))
+        };
+        let released_to = |v: i32, gap: i32| {
+            let v = v.clamp(0, max - 1);
+            (press.max(v + gap).min(max), v)
+        };
+        let (press, release) = match edit {
+            Edit::Press(v) => pressed_to(v as i32, 1),
+            Edit::Release(v) => released_to(v as i32, 1),
+            Edit::DragPress(v) => ((v as i32).clamp(release + 1, max), release),
+            Edit::DragRelease(v) => (press, (v as i32).clamp(0, press - 1)),
+            Edit::MovePress(d) => pressed_to(press + d.clamp(down, up), gap),
+            Edit::MoveRelease(d) => released_to(release + d.clamp(down, up), gap),
             Edit::Shift(d) => {
-                press = (press + d).clamp(1, max);
-                release = (release + d).clamp(0, press - 1);
+                let d = d.clamp(down, up);
+                (press + d, release + d)
             }
-        }
+        };
         c.press = press as u16;
         c.release = release as u16;
     }
@@ -160,14 +178,43 @@ mod tests {
         c.panels[0].channels[1].populated = false;
         apply(&mut c, panel(0), Edit::Press(500));
         assert_eq!(c.panels[0].channels[0].press, 500);
-        assert_eq!(c.panels[0].channels[0].release, 499);
+        assert_eq!(c.panels[0].channels[0].release, 499, "pushed just below");
         assert_eq!(c.panels[0].channels[1].press, 930, "unpopulated, untouched");
         apply(&mut c, panel(0), Edit::Release(700));
         assert_eq!(c.panels[0].channels[0].press, 701);
-        apply(&mut c, ALL, Edit::Shift(200));
-        assert_eq!(c.panels[4].channels[0].press, 1000);
-        assert_eq!(c.panels[4].channels[0].release, 999);
         assert_eq!(c.first_invalid(), None);
+    }
+
+    #[test]
+    fn a_drag_never_moves_the_other_threshold() {
+        let mut c = PadConfig::default();
+        apply(&mut c, panel(0), Edit::DragRelease(990));
+        assert_eq!(c.panels[0].channels[0].release, 929);
+        assert_eq!(c.panels[0].channels[0].press, 930);
+        apply(&mut c, panel(0), Edit::DragPress(10));
+        assert_eq!(c.panels[0].channels[0].press, 930);
+        assert_eq!(c.panels[0].channels[0].release, 929);
+    }
+
+    #[test]
+    fn moves_keep_differences_and_stop_at_limits() {
+        let mut c = PadConfig::default();
+        c.panels[1].channels[0].press = 870;
+        c.panels[1].channels[0].release = 865;
+        apply(&mut c, ALL, Edit::MovePress(200));
+        assert_eq!(c.panels[4].channels[0].press, 1000, "930 + 70");
+        assert_eq!(c.panels[1].channels[0].press, 940, "870 + 70");
+        assert_eq!(c.panels[1].channels[0].release, 865, "press alone moved");
+        apply(&mut c, ALL, Edit::MovePress(-2000));
+        assert_eq!(c.panels[1].channels[0].release, 0);
+        assert_eq!(c.panels[1].channels[0].press, 75);
+        assert_eq!(c.first_invalid(), None);
+        apply(&mut c, ALL, Edit::Shift(5000));
+        assert_eq!(c.first_invalid(), None);
+        assert_eq!(
+            c.panels[4].channels[0].press - c.panels[1].channels[0].press,
+            60
+        );
     }
 
     #[test]

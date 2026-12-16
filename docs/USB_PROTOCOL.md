@@ -346,6 +346,8 @@ byte 0 is a code saying which one it is; the tables below give the rest.
 | 0x0E | Bus frame | cmd u8, addr u8, payload (≤ 80) | none; bus replies come back as *bus frame* events |
 | 0x0F | Reboot to bootloader | magic u32 (guards against a stray byte) | status u8, then the master reboots into HalfKay |
 | 0x10 | Clock probe | host time u64 (host's units) | host time echoed u64, master receive µs u32, master send µs u32 |
+| 0x11 | Get sensor groups (added 2026-12-16) | — | groups version u8 (1), then the 251-byte block: count u8, then 10 × (sensor mask 5 bytes, bit `panel × 4 + channel`; name 20 bytes UTF-8, zero-padded) |
+| 0x12 | Set sensor groups | groups version u8 + 251-byte block | status u8: 0 saved, 1 unknown version, 2 more than 10, 3 EEPROM read-back didn't match. Saving stalls the master: not during gameplay |
 
 **Device info** (`resp` to 0x01; protocol 2 layout, 2026-10-21): protocol
 version u8, **USB speed u8 (0 Full, 1 High), IN packet size u16 (64), OUT

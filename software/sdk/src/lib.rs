@@ -43,6 +43,7 @@ mod error;
 mod events;
 #[cfg(any(test, feature = "sim"))]
 mod fake;
+mod groups;
 mod messages;
 mod pad;
 mod protocol;
@@ -57,6 +58,7 @@ pub use config::{
 pub use context::Context;
 pub use error::{DeviceError, Error, Result};
 pub use events::{Event, RejectReason};
+pub use groups::{GROUP_NAME_LEN, MAX_GROUPS, SensorGroup};
 pub use messages::{
     ClockProbe, ConfigState, DeviceInfo, FsrSample, LedFrame, LedMode, PadStatus, PanelStatus,
     SelfTest, Termination, UsbSpeed,

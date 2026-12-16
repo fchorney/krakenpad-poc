@@ -314,6 +314,28 @@ mod tests {
     }
 
     #[test]
+    fn sensor_groups_live_on_the_master() {
+        let bus = FakeBus::new();
+        bus.plug("a", FakeMaster::default());
+        let ctx = context(&bus);
+        next(&ctx);
+        let pad = ctx.pad(0).unwrap();
+        assert_eq!(pad.sensor_groups(), Some(vec![]));
+        let g = vec![crate::SensorGroup {
+            name: "Heels".into(),
+            sensors: 0b1100,
+        }];
+        pad.set_sensor_groups(&g).unwrap();
+        assert_eq!(pad.sensor_groups(), Some(g.clone()));
+        // The next program finds them on the pad. (The fake can't feed two at
+        // once, so this one goes first.)
+        drop((pad, ctx));
+        let other = context(&bus);
+        next(&other);
+        assert_eq!(other.pad(0).unwrap().sensor_groups(), Some(g));
+    }
+
+    #[test]
     fn set_config_saves_and_reports_each_panel() {
         let bus = FakeBus::new();
         bus.plug(
@@ -460,7 +482,9 @@ mod tests {
         let pad = ctx.pad(0).unwrap();
         assert_eq!(pad.snapshot().panels[4].sample, None);
         pad.set_telemetry(true).unwrap();
-        bus.with("a", |m| m.stream(4, [95, 4000, 99, 97], [95, 100, 99, 97], 0x02));
+        bus.with("a", |m| {
+            m.stream(4, [95, 4000, 99, 97], [95, 100, 99, 97], 0x02)
+        });
         let deadline = Instant::now() + WAIT;
         while pad.snapshot().panels[4].sample.is_none() {
             assert!(Instant::now() < deadline, "no sample");

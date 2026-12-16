@@ -5,21 +5,43 @@
 use eframe::egui::{
     self, Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2,
 };
-use krakenpad::{CAL_MAX, NUM_CHANNELS, NUM_PANELS, Pad, PadConfig, PadSnapshot};
+use krakenpad::{
+    CAL_MAX, GROUP_NAME_LEN, MAX_GROUPS, NUM_CHANNELS, NUM_PANELS, Pad, PadConfig, PadSnapshot,
+};
 
 use crate::groups::{self, CHANNEL_NAMES, DRAW_ORDER, Edit, Group, Sensors, Spread};
 use crate::overview::NAMES;
 
-const CELL: Vec2 = Vec2::new(112.0, 124.0);
+const CELL_W: f32 = 112.0;
+/// A panel's height shrinks with the window, between these, so the sliders
+/// keep some room.
+const CELL_H: (f32, f32) = (86.0, 124.0);
+/// Roughly what a pad card and the editor need besides the panels themselves,
+/// with five group rows showing.
+const BELOW_PANELS: f32 = 340.0;
+const NAME_W: f32 = 170.0;
+const VALUE_W: f32 = 64.0;
 const GAP: f32 = 6.0;
 const BAR_W: f32 = 18.0;
 const SLIDER_W: f32 = 340.0;
 const NUDGE: i32 = 10;
+/// The narrowest range the view can be zoomed to.
+const MIN_VIEW: u16 = 50;
+/// When a pad connects, the view is fitted to its thresholds with this much
+/// either side.
+const VIEW_MARGIN: u16 = 50;
+
+/// The part of the 0–1000 scale the bars and sliders show: (bottom, top).
+type View = (u16, u16);
 
 #[derive(Default)]
 pub struct SensorsPage {
-    /// Named groups, kept on this PC (`App::save`).
-    pub groups: Vec<Group>,
+    /// Keep the view fitted to the thresholds. Kept on this PC.
+    pub auto_view: bool,
+    view: View,
+    /// Players whose thresholds the view has been fitted to.
+    fitted: Vec<u8>,
+    drag: Option<Drag>,
     selection: Sensors,
     /// The pad the selection and the editor act on.
     target: Option<u8>,
@@ -28,11 +50,61 @@ pub struct SensorsPage {
     error: Option<String>,
 }
 
+/// A slider drag in progress. Moves are applied to the thresholds as they
+/// were when it began, so dragging back restores them.
+struct Drag {
+    slider: egui::Id,
+    handle: Handle,
+    /// The handle's value at the start.
+    from: u16,
+    /// Move the sensors together (All) instead of setting each to the value.
+    relative: bool,
+    /// Each edited pad's config at the start.
+    configs: Vec<(u8, PadConfig)>,
+}
+
+/// The lowest release and highest press on any of the pads.
+fn threshold_bounds(pads: &[Pad]) -> Option<(u16, u16)> {
+    pads.iter()
+        .filter_map(Pad::config)
+        .filter_map(|c| groups::spread(&c, groups::ALL))
+        .map(|s| (s.release.0, s.press.1))
+        .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+}
+
 impl SensorsPage {
-    pub fn new(groups: Vec<Group>) -> Self {
+    pub fn new(auto_view: bool) -> Self {
         SensorsPage {
-            groups,
+            auto_view,
             ..Default::default()
+        }
+    }
+
+    /// With Auto, the view follows the thresholds. Without it, the view is
+    /// fitted when a pad appears and only widens to keep them inside.
+    /// Neither happens during a drag: the scale would move under the pointer.
+    fn update_view(&mut self, pads: &[Pad]) {
+        let players: Vec<u8> = pads
+            .iter()
+            .filter(|p| p.config().is_some())
+            .map(Pad::player)
+            .collect();
+        let new = players.iter().any(|p| !self.fitted.contains(p));
+        self.fitted = players;
+        let Some((lo, hi)) = threshold_bounds(pads) else {
+            if self.view.1 == 0 {
+                self.view = (0, CAL_MAX);
+            }
+            return;
+        };
+        if new || (self.auto_view && self.drag.is_none()) {
+            self.view = (
+                lo.saturating_sub(VIEW_MARGIN),
+                (hi + VIEW_MARGIN).min(CAL_MAX),
+            );
+        } else if self.drag.is_none() {
+            // An edit can move a threshold past the view's end.
+            self.view = (self.view.0.min(lo), self.view.1.max(hi));
         }
     }
 
@@ -49,21 +121,72 @@ impl SensorsPage {
         }
         let target = self.target.unwrap();
 
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::splat(12.0);
-            for pad in pads {
-                let highlight = if self.every_pad || pad.player() == target {
-                    self.selection
-                } else {
-                    0
-                };
-                if let Some(click) = pad_card(ui, pad, highlight) {
-                    self.click(pad.player(), click, ui.input(|i| i.modifiers));
-                }
-            }
-        });
+        if !ui.input(|i| i.pointer.any_down()) {
+            self.drag = None;
+        }
+        self.update_view(pads);
 
-        ui.add_space(12.0);
+        // The handles stop at the outermost thresholds, so nothing is hidden.
+        let (lowest, highest) = threshold_bounds(pads).unwrap_or((CAL_MAX, 0));
+        let lo_max = lowest.min(self.view.1.saturating_sub(MIN_VIEW));
+        let hi_min = highest.max(self.view.0 + MIN_VIEW).min(CAL_MAX);
+        let mut slider_left = 0.0;
+        let row_left = ui.cursor().left();
+        ui.horizontal(|ui| {
+            ui.label("View");
+            ui.checkbox(&mut self.auto_view, "Auto")
+                .on_hover_text(format!(
+                    "Keep the view fitted to the thresholds, {VIEW_MARGIN} either side"
+                ));
+            let manual = !self.auto_view;
+            ui.add_enabled(
+                manual,
+                egui::DragValue::new(&mut self.view.0)
+                    .range(0..=lo_max)
+                    .update_while_editing(false),
+            );
+            slider_left = ui.cursor().left();
+            ui.add_enabled_ui(manual, |ui| {
+                range_slider(ui, &mut self.view, lo_max, hi_min)
+            });
+            ui.add_enabled(
+                manual,
+                egui::DragValue::new(&mut self.view.1)
+                    .range(hi_min..=CAL_MAX)
+                    .update_while_editing(false),
+            );
+        });
+        ui.horizontal(|ui| {
+            ui.add_space((slider_left - row_left - ui.spacing().item_spacing.x).max(0.0));
+            ui.weak("Adjust threshold view");
+        });
+        // Read after the controls: everything below follows them as they move.
+        let shown = self.view;
+        ui.add_space(6.0);
+
+        let cell = Vec2::new(
+            CELL_W,
+            ((ui.available_height() - BELOW_PANELS) / 3.0).clamp(CELL_H.0, CELL_H.1),
+        );
+        egui::ScrollArea::horizontal()
+            .id_salt("pads")
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    for pad in pads {
+                        let highlight = if self.every_pad || pad.player() == target {
+                            self.selection
+                        } else {
+                            0
+                        };
+                        if let Some(click) = pad_card(ui, pad, cell, shown, highlight) {
+                            self.click(pad.player(), click, ui.input(|i| i.modifiers));
+                        }
+                    }
+                });
+            });
+
+        ui.add_space(4.0);
         ui.separator();
         let Some(pad) = pads.iter().find(|p| p.player() == target) else {
             return;
@@ -75,7 +198,9 @@ impl SensorsPage {
             );
             return;
         };
-        let mut edit: Option<(Sensors, Edit)> = None;
+        let mut edit: Option<(Sensors, Change)> = None;
+        let groups_on_pad = pad.sensor_groups();
+        let mut new_groups = None;
 
         ui.horizontal(|ui| {
             ui.label("Editing");
@@ -90,54 +215,11 @@ impl SensorsPage {
             if pads.len() > 1 {
                 ui.checkbox(&mut self.every_pad, "Apply edits to every pad");
             }
+            if let Some(e) = &self.error {
+                ui.colored_label(ui.visuals().error_fg_color, e);
+            }
         });
-        ui.add_space(6.0);
 
-        egui::Grid::new("groups")
-            .num_columns(5)
-            .spacing([12.0, 8.0])
-            .show(ui, |ui| {
-                ui.weak("Group");
-                ui.horizontal(|ui| {
-                    ui.weak("release");
-                    ui.colored_label(release_color(ui), "●");
-                    ui.weak("press");
-                    ui.colored_label(press_color(ui), "●");
-                });
-                ui.weak("Release");
-                ui.weak("Press");
-                ui.end_row();
-
-                let built_in = groups::built_in();
-                let mut remove = None;
-                for (i, g) in built_in.iter().chain(self.groups.iter()).enumerate() {
-                    let custom = i >= built_in.len();
-                    let selected = self.selection == g.sensors && g.sensors != 0;
-                    if ui.selectable_label(selected, &g.name).clicked() {
-                        self.selection = g.sensors;
-                    }
-                    if let Some(e) = threshold_row(ui, ("group", i), &config, g.sensors) {
-                        edit = Some((g.sensors, e));
-                    }
-                    if custom && ui.small_button("✕").on_hover_text("Delete group").clicked() {
-                        remove = Some(i - built_in.len());
-                    }
-                    ui.end_row();
-                }
-                if let Some(i) = remove {
-                    self.groups.remove(i);
-                }
-
-                if self.selection != 0 {
-                    ui.strong(format!("Selection ({})", self.selection.count_ones()));
-                    if let Some(e) = threshold_row(ui, "selection", &config, self.selection) {
-                        edit = Some((self.selection, e));
-                    }
-                    ui.end_row();
-                }
-            });
-
-        ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
             ui.label("Select every");
             for ch in DRAW_ORDER {
@@ -150,41 +232,179 @@ impl SensorsPage {
                 self.selection = 0;
             }
             ui.add_space(16.0);
+            let Some(custom) = &groups_on_pad else {
+                ui.weak("Update the master's firmware to save groups on the pad.");
+                return;
+            };
             ui.add_enabled_ui(self.selection != 0, |ui| {
                 ui.label("Save the selection as");
                 ui.add(egui::TextEdit::singleline(&mut self.new_group).desired_width(140.0));
                 let name = self.new_group.trim().to_string();
+                let mut list = custom.clone();
+                list.retain(|g| g.name != name);
+                let fits = name.len() <= GROUP_NAME_LEN && list.len() < MAX_GROUPS;
                 if ui
-                    .add_enabled(!name.is_empty(), egui::Button::new("Save group"))
+                    .add_enabled(!name.is_empty() && fits, egui::Button::new("Save group"))
+                    .on_disabled_hover_text(format!(
+                        "Up to {MAX_GROUPS} groups, names up to {GROUP_NAME_LEN} characters"
+                    ))
                     .clicked()
                 {
-                    self.groups.retain(|g| g.name != name);
-                    self.groups.push(Group {
+                    list.push(Group {
                         name,
                         sensors: self.selection,
                     });
+                    new_groups = Some(list);
                     self.new_group.clear();
                 }
             });
         });
         ui.weak("Click a sensor to select it, shift-click to add or remove one; click a panel's name for all four.");
+        ui.add_space(6.0);
 
-        if let Some((sensors, e)) = edit {
+        row(
+            ui,
+            |ui| {
+                ui.weak("Group");
+            },
+            |ui| {
+                ui.allocate_ui_with_layout(
+                    Vec2::new(SLIDER_W, 18.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_min_width(SLIDER_W);
+                        ui.weak("release");
+                        ui.colored_label(release_color(ui), "●");
+                        ui.weak("press");
+                        ui.colored_label(press_color(ui), "●");
+                    },
+                );
+                for name in ["Release", "Press"] {
+                    ui.add_sized(
+                        [VALUE_W, 18.0],
+                        egui::Label::new(RichText::new(name).weak()),
+                    );
+                }
+            },
+        );
+        // Always there, so nothing below moves when a selection is made.
+        let count = self.selection.count_ones();
+        row(
+            ui,
+            |ui| {
+                if count == 0 {
+                    ui.weak("Selection");
+                } else {
+                    ui.strong(format!("Selection ({count})"));
+                }
+            },
+            |ui| {
+                if count == 0 {
+                    ui.weak("nothing selected");
+                } else if let Some(e) =
+                    threshold_row(ui, "selection", &config, self.selection, shown, false)
+                {
+                    edit = Some((self.selection, e));
+                }
+            },
+        );
+        ui.separator();
+
+        egui::ScrollArea::vertical()
+            .id_salt("groups")
+            .auto_shrink([false, false])
+            .min_scrolled_height(90.0)
+            .show(ui, |ui| {
+                let built_in = groups::built_in();
+                let custom_groups = groups_on_pad.as_deref().unwrap_or_default();
+                let mut remove = None;
+                for (i, g) in built_in.iter().chain(custom_groups).enumerate() {
+                    let selected = self.selection == g.sensors && g.sensors != 0;
+                    row(
+                        ui,
+                        |ui| {
+                            if ui.selectable_label(selected, &g.name).clicked() {
+                                self.selection = g.sensors;
+                            }
+                        },
+                        |ui| {
+                            if let Some(e) =
+                                threshold_row(ui, ("group", i), &config, g.sensors, shown, i == 0)
+                            {
+                                edit = Some((g.sensors, e));
+                            }
+                            if i >= built_in.len()
+                                && ui.small_button("🗑").on_hover_text("Delete group").clicked()
+                            {
+                                remove = Some(i - built_in.len());
+                            }
+                        },
+                    );
+                }
+                if let Some(i) = remove {
+                    let mut list = custom_groups.to_vec();
+                    list.remove(i);
+                    new_groups = Some(list);
+                }
+            });
+
+        // A save of a few milliseconds, on a click: fine on the UI thread.
+        if let Some(list) = new_groups {
+            self.error = pad.set_sensor_groups(&list).err().map(|e| e.to_string());
+        }
+
+        if let Some((sensors, change)) = edit {
             self.error = None;
-            for p in pads
-                .iter()
-                .filter(|p| self.every_pad || p.player() == target)
+            let every_pad = self.every_pad;
+            let edited = || {
+                pads.iter()
+                    .filter(move |p| every_pad || p.player() == target)
+            };
+            if let Change::Drag {
+                slider,
+                handle,
+                relative,
+                ..
+            } = change
+                && self.drag.as_ref().is_none_or(|d| d.slider != slider)
+                && let Some(sp) = groups::spread(&config, sensors)
             {
-                if let Some(mut c) = p.config() {
+                self.drag = Some(Drag {
+                    slider,
+                    handle,
+                    relative,
+                    from: match handle {
+                        Handle::Press => sp.press.2,
+                        Handle::Release => sp.release.2,
+                    },
+                    configs: edited()
+                        .filter_map(|p| Some((p.player(), p.config()?)))
+                        .collect(),
+                });
+            }
+            for p in edited() {
+                let (start, e) = match change {
+                    Change::Once(e) => (p.config(), e),
+                    Change::Drag { to, .. } => {
+                        let Some(d) = &self.drag else { continue };
+                        let moved = to as i32 - d.from as i32;
+                        let e = match (d.handle, d.relative) {
+                            (Handle::Press, true) => Edit::MovePress(moved),
+                            (Handle::Release, true) => Edit::MoveRelease(moved),
+                            (Handle::Press, false) => Edit::DragPress(to),
+                            (Handle::Release, false) => Edit::DragRelease(to),
+                        };
+                        let start = d.configs.iter().find(|c| c.0 == p.player());
+                        (start.map(|c| c.1), e)
+                    }
+                };
+                if let Some(mut c) = start {
                     groups::apply(&mut c, sensors, e);
                     if let Err(err) = p.queue_config(&c) {
                         self.error = Some(format!("P{}: {err}", p.player() + 1));
                     }
                 }
             }
-        }
-        if let Some(e) = &self.error {
-            ui.colored_label(ui.visuals().error_fg_color, e);
         }
     }
 
@@ -201,6 +421,22 @@ impl SensorsPage {
     }
 }
 
+/// One line of the slider table: a name column of fixed width, then the rest.
+fn row(ui: &mut egui::Ui, name: impl FnOnce(&mut egui::Ui), rest: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 12.0;
+        ui.allocate_ui_with_layout(
+            Vec2::new(NAME_W, 20.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_min_width(NAME_W);
+                name(ui);
+            },
+        );
+        rest(ui);
+    });
+}
+
 fn press_color(ui: &egui::Ui) -> Color32 {
     ui.visuals().selection.stroke.color
 }
@@ -211,7 +447,13 @@ fn release_color(ui: &egui::Ui) -> Color32 {
 
 /// One pad: its name, its save state and its 3×3 panels. Returns the sensors
 /// a click picked.
-fn pad_card(ui: &mut egui::Ui, pad: &Pad, highlight: Sensors) -> Option<Sensors> {
+fn pad_card(
+    ui: &mut egui::Ui,
+    pad: &Pad,
+    cell: Vec2,
+    view: View,
+    highlight: Sensors,
+) -> Option<Sensors> {
     let s = pad.snapshot();
     let config = pad.config();
     let mut picked = None;
@@ -233,16 +475,16 @@ fn pad_card(ui: &mut egui::Ui, pad: &Pad, highlight: Sensors) -> Option<Sensors>
                         ui.weak("Saved");
                     }
                 });
-                let side = Vec2::new(3.0 * CELL.x + 2.0 * GAP, 3.0 * CELL.y + 2.0 * GAP);
+                let side = Vec2::new(3.0 * cell.x + 2.0 * GAP, 3.0 * cell.y + 2.0 * GAP);
                 let (grid, _) = ui.allocate_exact_size(side, Sense::hover());
                 for p in 0..NUM_PANELS {
                     let min = grid.min
                         + Vec2::new(
-                            (p % 3) as f32 * (CELL.x + GAP),
-                            (p / 3) as f32 * (CELL.y + GAP),
+                            (p % 3) as f32 * (cell.x + GAP),
+                            (p / 3) as f32 * (cell.y + GAP),
                         );
-                    let rect = Rect::from_min_size(min, CELL);
-                    if let Some(c) = panel_cell(ui, &s, config.as_ref(), p, rect, highlight) {
+                    let rect = Rect::from_min_size(min, cell);
+                    if let Some(c) = panel_cell(ui, &s, config.as_ref(), p, rect, view, highlight) {
                         picked = Some(c);
                     }
                 }
@@ -257,6 +499,7 @@ fn panel_cell(
     config: Option<&PadConfig>,
     p: usize,
     rect: Rect,
+    view: View,
     highlight: Sensors,
 ) -> Option<Sensors> {
     let v = ui.visuals().clone();
@@ -310,7 +553,10 @@ fn panel_cell(
     let left = rect.center().x - bars_w / 2.0;
     let top = title.bottom() + 2.0;
     let bottom = rect.bottom() - 18.0;
-    let scale = |value: f32| bottom - (value / CAL_MAX as f32).clamp(0.0, 1.0) * (bottom - top);
+    let scale = |value: f32| {
+        let t = (value - view.0 as f32) / (view.1 - view.0) as f32;
+        bottom - t.clamp(0.0, 1.0) * (bottom - top)
+    };
     for (i, &ch) in DRAW_ORDER.iter().enumerate() {
         let x = left + i as f32 * (BAR_W + 6.0);
         let bar = Rect::from_min_max(Pos2::new(x, top), Pos2::new(x + BAR_W, bottom));
@@ -408,32 +654,40 @@ fn threshold_row(
     id: impl std::hash::Hash + std::fmt::Debug,
     config: &PadConfig,
     sensors: Sensors,
-) -> Option<Edit> {
+    view: View,
+    relative: bool,
+) -> Option<Change> {
     let Some(sp) = groups::spread(config, sensors) else {
         ui.weak("no populated sensors");
         ui.label("");
         ui.label("");
         return None;
     };
-    let mut edit = double_slider(ui, egui::Id::unique(("slider", &id)), &sp);
+    let mut edit = double_slider(ui, egui::Id::unique(("slider", &id)), &sp, view, relative);
 
     let mut release = sp.release.2;
-    let r = ui.add(
+    let r = ui.add_sized(
+        [VALUE_W, 20.0],
         egui::DragValue::new(&mut release)
+            .speed(0.0)
+            .update_while_editing(false)
             .range(0..=CAL_MAX - 1)
             .custom_formatter(move |v, _| mixed(v, sp.release)),
     );
     if r.changed() {
-        edit = Some(Edit::Release(release));
+        edit = Some(Change::Once(Edit::Release(release)));
     }
     let mut press = sp.press.2;
-    let r = ui.add(
+    let r = ui.add_sized(
+        [VALUE_W, 20.0],
         egui::DragValue::new(&mut press)
+            .speed(0.0)
+            .update_while_editing(false)
             .range(1..=CAL_MAX)
             .custom_formatter(move |v, _| mixed(v, sp.press)),
     );
     if r.changed() {
-        edit = Some(Edit::Press(press));
+        edit = Some(Change::Once(Edit::Press(press)));
     }
     ui.horizontal(|ui| {
         if ui
@@ -441,14 +695,14 @@ fn threshold_row(
             .on_hover_text("Lighter: both thresholds down, keeping differences")
             .clicked()
         {
-            edit = Some(Edit::Shift(-NUDGE));
+            edit = Some(Change::Once(Edit::Shift(-NUDGE)));
         }
         if ui
             .small_button(format!("+{NUDGE}"))
             .on_hover_text("Firmer: both thresholds up, keeping differences")
             .clicked()
         {
-            edit = Some(Edit::Shift(NUDGE));
+            edit = Some(Change::Once(Edit::Shift(NUDGE)));
         }
     });
     edit
@@ -469,17 +723,87 @@ enum Handle {
     Release,
 }
 
-/// Release and press on one track, 0–1000. Where sensors differ, a band shows
-/// the spread and the handle sits at the mean; dragging sets them all.
-fn double_slider(ui: &mut egui::Ui, id: egui::Id, sp: &Spread) -> Option<Edit> {
+/// What a threshold row asks for.
+#[derive(Clone, Copy)]
+enum Change {
+    Once(Edit),
+    /// A slider handle held at `to`.
+    Drag {
+        slider: egui::Id,
+        handle: Handle,
+        relative: bool,
+        to: u16,
+    },
+}
+
+/// Where a value sits on a track showing `view`, and back.
+fn x_of(rect: Rect, view: View, v: u16) -> f32 {
+    let t = (v as f32 - view.0 as f32) / (view.1 - view.0) as f32;
+    rect.left() + t.clamp(0.0, 1.0) * rect.width()
+}
+
+fn value_at(rect: Rect, view: View, x: f32) -> u16 {
+    let t = ((x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+    (view.0 as f32 + t * (view.1 - view.0) as f32).round() as u16
+}
+
+/// Which end of the view's range is being set, over the whole 0–1000.
+fn range_slider(ui: &mut egui::Ui, view: &mut View, lo_max: u16, hi_min: u16) {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(SLIDER_W, 20.0), Sense::click_and_drag());
-    let x_of = |v: u16| rect.left() + v as f32 / CAL_MAX as f32 * rect.width();
-    let value_at = |x: f32| {
-        ((x - rect.left()) / rect.width() * CAL_MAX as f32)
-            .round()
-            .clamp(0.0, CAL_MAX as f32) as u16
+    let full = (0, CAL_MAX);
+    let (lo_x, hi_x) = (x_of(rect, full, view.0), x_of(rect, full, view.1));
+    let v = ui.visuals().clone();
+    let y = rect.center().y;
+    let painter = ui.painter();
+    painter.rect_filled(
+        Rect::from_x_y_ranges(rect.x_range(), y - 2.0..=y + 2.0),
+        2.0,
+        v.widgets.inactive.bg_fill,
+    );
+    painter.rect_filled(
+        Rect::from_x_y_ranges(lo_x..=hi_x, y - 4.0..=y + 4.0),
+        2.0,
+        v.selection.bg_fill,
+    );
+    for x in [lo_x, hi_x] {
+        painter.rect_filled(
+            Rect::from_center_size(Pos2::new(x, y), Vec2::new(6.0, 16.0)),
+            2.0,
+            v.text_color(),
+        );
+    }
+    let id = egui::Id::unique("view-range");
+    let Some(pos) = resp.interact_pointer_pos() else {
+        return;
     };
-    let (press_x, release_x) = (x_of(sp.press.2), x_of(sp.release.2));
+    let low_end = if resp.drag_started() || resp.clicked() {
+        let low = (pos.x - lo_x).abs() < (pos.x - hi_x).abs();
+        ui.data_mut(|d| d.insert_temp(id, low));
+        low
+    } else {
+        ui.data(|d| d.get_temp(id)).unwrap_or(true)
+    };
+    let value = value_at(rect, full, pos.x);
+    if low_end {
+        view.0 = value.min(lo_max);
+    } else {
+        view.1 = value.max(hi_min);
+    }
+}
+
+/// Release and press on one track, showing `view`. Where sensors differ, a
+/// band shows the spread and the handle sits at the mean. Dragging sets them
+/// all to the value, or with `relative` moves them all by the same amount.
+fn double_slider(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    sp: &Spread,
+    view: View,
+    relative: bool,
+) -> Option<Change> {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(SLIDER_W, 20.0), Sense::click_and_drag());
+    let x = |v: u16| x_of(rect, view, v);
+    let (press_x, release_x) = (x(sp.press.2), x(sp.release.2));
     let v = ui.visuals().clone();
     let (press_c, release_c) = (press_color(ui), release_color(ui));
 
@@ -498,7 +822,7 @@ fn double_slider(ui: &mut egui::Ui, id: egui::Id, sp: &Spread) -> Option<Edit> {
     for ((lo, hi, _), c) in [(sp.release, release_c), (sp.press, press_c)] {
         if lo != hi {
             painter.rect_filled(
-                Rect::from_x_y_ranges(x_of(lo)..=x_of(hi), y - 7.0..=y + 7.0),
+                Rect::from_x_y_ranges(x(lo)..=x(hi), y - 7.0..=y + 7.0),
                 3.0,
                 c.gamma_multiply(0.3),
             );
@@ -523,9 +847,10 @@ fn double_slider(ui: &mut egui::Ui, id: egui::Id, sp: &Spread) -> Option<Edit> {
     } else {
         return None;
     };
-    let value = value_at(pos.x);
-    Some(match handle {
-        Handle::Press => Edit::Press(value.max(1)),
-        Handle::Release => Edit::Release(value.min(CAL_MAX - 1)),
+    Some(Change::Drag {
+        slider: id,
+        handle,
+        relative,
+        to: value_at(rect, view, pos.x),
     })
 }

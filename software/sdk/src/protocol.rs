@@ -52,6 +52,8 @@ pub(crate) mod cmd {
     pub const SELF_TEST: u8 = 0x0B;
     pub const ZERO_COUNTERS: u8 = 0x0C;
     pub const CLOCK_PROBE: u8 = 0x10;
+    pub const GET_GROUPS: u8 = 0x11;
+    pub const SET_GROUPS: u8 = 0x12;
 }
 
 /// A command that can't be answered in its own format: `[0x7F, code, reason]`.

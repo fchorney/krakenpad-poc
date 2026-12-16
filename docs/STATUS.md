@@ -1,6 +1,6 @@
 # Project status
 
-**Last updated 2026-12-14.** This is the one page for "where is the project right
+**Last updated 2026-12-16.** This is the one page for "where is the project right
 now". Update it alongside any change that moves it (rules in `CLAUDE.md`).
 Detail lives in the docs it links.
 
@@ -220,6 +220,31 @@ DeadSync integration (the user, 2026-10-23): `docs/TIMESTAMPED_INPUT.md`.
   grounds, the bus figures stand (`docs/BRINGUP_LOG.md`).
 
 ## Next steps (firmware/software)
+
+- **Config app, NEXT (the user, 2026-12-16), one session each:**
+  1. **Apply now, save later:** two new master USB commands, so thresholds
+     take effect while a slider moves (`docs/HOST_SOFTWARE.md` → "Config app").
+  2. **Turning sensors on and off** (`populated` / `enabled`).
+  3. **Config files:** save a pad's thresholds to a file and load them back.
+
+  No inner/outer sensor shortcuts: saved groups cover it. Resizing waits for
+  the end, once the layout stops changing.
+  Run: `cargo run -p krakenpad-config` from `software/`, `-- --sim` without a
+  pad.
+- **Config app, 2026-12-16 (done, first session on the real pad):** sensor
+  groups stored on the master (USB 0x11/0x12), sliders where only All keeps
+  differences, a View zoom with Auto, a connect log, a new layout. Master #2
+  runs it. The layout was checked in the simulator only. ⚠ **The first pad's
+  thresholds are test values.** Before playing, restore **U 870/865, every
+  other panel 930/925** (copy in
+  `../backups/kraken-config-2026-12-16.txt`).
+- **Config app, plan (the user, 2026-12-15):** develop it on the MacBook with the
+  pad's USB plugged into it; later run it on the dancebox for testing, under
+  `cage` (the dancebox has a screen, mouse and keyboard; its GPU/Vulkan driver is
+  not checked yet, the machine was off). After the standalone app: **integrate
+  the SDK into DeadSync**, extending its SMX input path to the Kraken pad. A web
+  front end is possible later, not soon. Remaining app work is listed in
+  `docs/HOST_SOFTWARE.md` → "Config app".
 
 - ~~**When the user is back (2026-11-15): put the current firmware on the first
   pad (master #2)**~~ **Done 2026-11-30:** master #2 on `98b9fcd` (poll interval

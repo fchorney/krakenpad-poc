@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use crate::config::{BLOCK_LEN, CONFIG_VERSION, PANEL_LEN, PadConfig, PanelConfig};
 use crate::error::{Error, Result};
+use crate::groups::GROUPS_LEN;
 use crate::protocol::{
     self, Feed, IN_PACKET, KIND_CMD, KIND_EVENT, KIND_RESP, KIND_STREAM, OUT_PACKET_MAX,
     OUT_PACKET_MIN, RESP_ERROR, Reassembler, STREAM_FSR, cmd, evt,
@@ -34,6 +35,7 @@ pub(crate) struct FakeMaster {
     pub config_writes: usize,
     // Internal; visible only so tests can write `..Default::default()`.
     pub config: [u8; BLOCK_LEN],
+    pub groups: [u8; GROUPS_LEN],
     pub host_seen: bool,
     pub stream_on: bool,
     pub unplugged: bool,
@@ -56,6 +58,7 @@ impl Default for FakeMaster {
             led_frames: 0,
             config_writes: 0,
             config: PadConfig::default().to_bytes(),
+            groups: [0; GROUPS_LEN],
             host_seen: false,
             stream_on: false,
             unplugged: false,
@@ -177,6 +180,11 @@ impl FakeMaster {
                     r.push(if on { (i == 8) as u8 } else { 0xFF });
                 }
                 r
+            }
+            cmd::GET_GROUPS => [&[code, 1][..], &self.groups].concat(),
+            cmd::SET_GROUPS if m.len() == 2 + GROUPS_LEN => {
+                self.groups.copy_from_slice(&m[2..]);
+                vec![code, 0]
             }
             cmd::STREAM => {
                 self.stream_on = m[1] != 0;

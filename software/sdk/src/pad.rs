@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use crate::config::{CONFIG_VERSION, NUM_PANELS, PadConfig};
 use crate::error::{DeviceError, Error, Result};
 use crate::events::{Event, EventQueue};
+use crate::groups::{self, GROUPS_VERSION, SensorGroup};
 use crate::messages::{
     ClockProbe, ConfigState, DeviceInfo, FsrSample, LedFrame, LedMode, PadStatus, SelfTest,
     parse_fsr_records,
@@ -113,6 +114,8 @@ struct PadState {
     config: Option<PadConfig>,
     panels: [PanelSnapshot; NUM_PANELS],
     held: Vec<PanelEvent>,
+    /// None if the master's firmware doesn't store groups.
+    groups: Option<Vec<SensorGroup>>,
 }
 
 impl PadState {
@@ -253,6 +256,16 @@ impl PadShared {
         if info.config_version == CONFIG_VERSION {
             self.get_config()?;
         }
+        match self.get_sensor_groups() {
+            // Master firmware from before groups.
+            Err(Error::Device {
+                reason: DeviceError::UnknownCommand,
+                ..
+            }) => {}
+            r => {
+                r?;
+            }
+        }
         let status = self.pad_status()?;
         let mut st = self.state.lock().unwrap();
         for (p, s) in st.panels.iter_mut().zip(status.panels.iter()) {
@@ -379,6 +392,16 @@ impl PadShared {
         let config = PadConfig::from_bytes(&r[2..]).ok_or(Error::Protocol("config block"))?;
         self.state.lock().unwrap().config = Some(config);
         Ok(config)
+    }
+
+    fn get_sensor_groups(&self) -> Result<()> {
+        let r = self.command(cmd::GET_GROUPS, &[], TIMEOUT)?;
+        if Self::status_byte(&r)? != GROUPS_VERSION {
+            return Err(Error::Protocol("sensor groups version"));
+        }
+        let g = groups::from_bytes(&r[2..]).ok_or(Error::Protocol("sensor groups"))?;
+        self.state.lock().unwrap().groups = Some(g);
+        Ok(())
     }
 
     fn pad_status(&self) -> Result<PadStatus> {
@@ -759,6 +782,29 @@ impl Pad {
                 }
             }
             _ => Err(Error::Protocol("reset config status")),
+        }
+    }
+
+    /// The sensor groups stored on the master, as read at connect or last
+    /// written by this SDK. None if the master's firmware doesn't store them.
+    pub fn sensor_groups(&self) -> Option<Vec<SensorGroup>> {
+        self.inner.state.lock().unwrap().groups.clone()
+    }
+
+    /// Replaces the master's sensor groups. Saves to EEPROM: not during
+    /// gameplay, as [`Pad::set_config`].
+    pub fn set_sensor_groups(&self, list: &[SensorGroup]) -> Result<()> {
+        let block = groups::to_bytes(list).ok_or(Error::InvalidGroups)?;
+        let mut args = vec![GROUPS_VERSION];
+        args.extend_from_slice(&block);
+        let r = self.inner.command(cmd::SET_GROUPS, &args, SAVE_TIMEOUT)?;
+        match PadShared::status_byte(&r)? {
+            0 => {
+                self.inner.state.lock().unwrap().groups = Some(list.to_vec());
+                Ok(())
+            }
+            3 => Err(Error::SaveFailed),
+            _ => Err(Error::Protocol("set sensor groups status")),
         }
     }
 

@@ -18,6 +18,9 @@ pub enum Error {
     InvalidConfig { panel: u8, channel: u8 },
     /// The master speaks another config format version.
     ConfigVersion { master: u8, sdk: u8 },
+    /// More than [`MAX_GROUPS`](crate::MAX_GROUPS) sensor groups, or a name
+    /// over [`GROUP_NAME_LEN`](crate::GROUP_NAME_LEN) bytes.
+    InvalidGroups,
     /// The master pushed the config, but its EEPROM read-back didn't match,
     /// so it won't survive a master reboot.
     SaveFailed,
@@ -70,6 +73,7 @@ impl fmt::Display for Error {
                     "the master speaks config version {master}, this SDK {sdk}"
                 )
             }
+            Error::InvalidGroups => f.write_str("too many sensor groups, or a name too long"),
             Error::SaveFailed => f.write_str("config sent, but the master could not save it"),
         }
     }

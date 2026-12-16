@@ -3674,3 +3674,10 @@ RAM only (`S`) during the session; see the last bullet for what was saved after.
   DeadSync integration, so DeadSync can drive the pad config itself rather than
   our session scripts (`docs/HOST_SOFTWARE.md`).
 
+## 2026-12-16: sensor groups on master #2, first config app session
+
+Master #2 flashed with the group-storage commands (build `891DEC44`; was
+`45B4842C`), panels unchanged (`A6BB2D3F`), pad on a MacBook. 9/9 answering,
+configs matching, config unchanged by the flash. A test group written over USB
+read back after a master reboot, then was cleared. The config app ran against
+the pad: groups saved from it were listed at its next connect.

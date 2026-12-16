@@ -312,8 +312,9 @@ reset", unsaved console edits and bus passthrough. An event log sits below.
   (eframe's storage), not on the pad. Edits go through `queue_config`: the
   card says "Saving…" until the write lands, about a second after the last
   change, and the app flushes a pending one when it closes. Unpopulated
-  sensors are drawn empty and skipped by every edit. Not built: inner/outer
-  sensor shortcuts, editing `populated`/`enabled`, config files.
+  sensors are drawn empty and skipped by every edit. Not built: editing
+  `populated`/`enabled`, config files. ~~Inner/outer sensor shortcuts~~ (not
+  needed, saved groups cover it: 2026-12-16).
   - **Open question:** at the default 905/930 on a 0–1000 scale, both lines
     and both slider handles sit within the top 10%, almost on top of each
     other.
@@ -328,6 +329,39 @@ reset", unsaved console edits and bus passthrough. An event log sits below.
   start, then quits; `KRAKENPAD_PAGE=sensors` (or `lights`, `updates`) opens
   on that page. eframe's own screenshot hook works only with its glow
   renderer.
+
+**Changed 2026-12-16** (the user), replacing the matching points above and
+below:
+- **DECIDED 2026-12-16: custom groups are stored on the master**, because they
+  should follow the pad between computers (~~kept on this PC~~). Up to 10, each
+  a name (20 bytes) and a sensor mask; still no thresholds, so nothing can
+  disagree with the config. USB commands 0x11/0x12, EEPROM slots of their own
+  (200 and 712, between the config's). "Reset config" leaves them. Groups saved
+  on a PC by the earlier build are not carried over.
+- **DECIDED 2026-12-16: only the All slider moves its sensors together**,
+  keeping their differences; a move stops for the whole set when one sensor
+  reaches a limit. On All, a threshold moved into its partner carries it along
+  at the gap that sensor had. Every other slider sets its sensors to the
+  dragged value and **never moves the other threshold**: each sensor stops one
+  short of it (~~carried along at the gap~~, felt unintuitive). Typing a value
+  sets them all, pushing the partner just past it if it is in the way.
+  Rejected the same day: every group moving relatively, because sliders that
+  don't go where they're dragged felt confusing.
+- **A View slider**, with a number box at each end, sets the part of 0–1000
+  that every bar and slider shows, live. Fitted when a pad connects: lowest
+  release − 50 to highest press + 50 (~~150~~, too wide). Its ends stop at the outermost
+  thresholds, and it widens if an edit takes one past an end. **An "Auto"
+  checkbox** (on by default, remembered on the PC) keeps the view at that fit,
+  narrowing as well as widening, after each drag ends; the view's own controls
+  are greyed while it is on.
+- **The event log** lists what was read at connect: master, each sensor's
+  thresholds and rest value, panel states and the saved groups.
+- **Layout, built 2026-12-16:** selectors and group creator above the
+  sliders; the Selection row is always there, so nothing jumps; only the group
+  rows scroll; panels shrink with the window's height. Window 1200 × 860,
+  minimum 1000 × 700.
+  The user is happy with it (2026-12-16). **Resizing, horizontal especially,
+  is left for the end**, once the layout has stopped changing.
 
 **UI decisions** (the user, 2026-10-27):
 - **DECIDED: a sidebar of sections** (e.g. Overview, Sensors, Lights,
