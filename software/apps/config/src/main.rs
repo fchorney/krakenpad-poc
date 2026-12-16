@@ -12,6 +12,7 @@ mod presets;
 mod sensors;
 mod sim_window;
 mod timing;
+mod updates;
 mod worker;
 
 use eframe::egui;

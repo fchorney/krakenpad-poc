@@ -18,7 +18,7 @@ use crate::protocol::{
     self, Feed, IN_PACKET, KIND_CMD, KIND_EVENT, KIND_RESP, KIND_STREAM, OUT_PACKET_MAX,
     OUT_PACKET_MIN, RESP_ERROR, Reassembler, STREAM_FSR, cmd, evt,
 };
-use crate::transport::{Link, Opener};
+use crate::transport::{Bootloader, Link, Opener};
 
 pub(crate) struct FakeMaster {
     pub player: u8,
@@ -53,6 +53,32 @@ pub(crate) struct FakeMaster {
     /// Packets the host wrote, by size: a check that it used the right one.
     pub packets_from_host: Vec<usize>,
     pub reassembler: Reassembler,
+    pub passthrough: bool,
+    pub boot: [FakeBoot; 9],
+    /// Lose every nth `'D'` block once, as a noisy bus would.
+    pub drop_every: Option<usize>,
+    /// The panel whose install fails.
+    pub copy_fails: Option<u8>,
+    pub blocks_seen: usize,
+    pub build_tag: u32,
+    /// Restarted into the Teensy's bootloader.
+    pub in_bootloader: bool,
+    /// What the bootloader took.
+    pub flashed: Vec<Vec<u8>>,
+    /// Bootloader writes that fail before one is taken, as while erasing.
+    pub busy_writes: usize,
+}
+
+/// A panel's bootloader, as much of it as an update needs.
+#[derive(Clone, Default)]
+pub(crate) struct FakeBoot {
+    pub held: bool,
+    pub state: u8,
+    pub app_len: u32,
+    pub app_crc: u32,
+    len: u32,
+    crc: u32,
+    blocks: Vec<Option<Vec<u8>>>,
 }
 
 impl Default for FakeMaster {
@@ -81,6 +107,15 @@ impl Default for FakeMaster {
             to_host: VecDeque::new(),
             packets_from_host: Vec::new(),
             reassembler: Reassembler::default(),
+            passthrough: false,
+            boot: Default::default(),
+            drop_every: None,
+            copy_fails: None,
+            blocks_seen: 0,
+            build_tag: 0xC0FF_EE00,
+            in_bootloader: false,
+            flashed: Vec::new(),
+            busy_writes: 0,
         }
     }
 }
@@ -111,7 +146,7 @@ impl FakeMaster {
         r.extend((IN_PACKET as u16).to_le_bytes());
         r.extend((self.out_packet() as u16).to_le_bytes());
         r.extend([0, 1, 0]);
-        r.extend(0xC0FF_EE00u32.to_le_bytes());
+        r.extend(self.build_tag.to_le_bytes());
         r.extend([
             CONFIG_VERSION,
             player,
@@ -267,10 +302,96 @@ impl FakeMaster {
                 r.extend((self.clock_us + 12).to_le_bytes());
                 r
             }
+            cmd::PASSTHROUGH => {
+                self.passthrough = m[1] != 0;
+                vec![code, 0]
+            }
+            cmd::BUS_FRAME if !self.passthrough => vec![RESP_ERROR, code, 3],
+            cmd::BUS_FRAME => {
+                self.bus_frame(m[1], m[2], &m[3..]);
+                vec![code, 0]
+            }
+            cmd::REBOOT_BOOTLOADER if m[1..] == *protocol::REBOOT_MAGIC => {
+                self.in_bootloader = true;
+                vec![code, 0]
+            }
             _ => vec![RESP_ERROR, code, 1],
         };
         if txn != 0 {
             self.send(KIND_RESP, txn, &r);
+        }
+    }
+
+    /// What the answering panels' bootloaders do with one frame.
+    fn bus_frame(&mut self, c: u8, addr: u8, p: &[u8]) {
+        if c == b'D' {
+            self.blocks_seen += 1;
+            if self
+                .drop_every
+                .is_some_and(|n| self.blocks_seen.is_multiple_of(n))
+            {
+                return;
+            }
+        }
+        for i in 0..9u8 {
+            if self.present >> i & 1 == 0 || (addr != 0xFF && addr != i) {
+                continue;
+            }
+            let copy_fails = self.copy_fails == Some(i);
+            let b = &mut self.boot[i as usize];
+            if c == b'B' {
+                b.held = true;
+                continue;
+            }
+            if !b.held {
+                continue;
+            }
+            match c {
+                b'Q' if addr == i => {
+                    let missing: Vec<u16> = (0..b.blocks.len())
+                        .filter(|&n| b.blocks[n].is_none())
+                        .map(|n| n as u16)
+                        .collect();
+                    let mut e = vec![evt::BUS_FRAME, b'q', i, b.state, 1];
+                    e.extend((missing.len() as u16).to_le_bytes());
+                    for v in [b.app_len, b.app_crc, 0xC523_4B1B] {
+                        e.extend(v.to_le_bytes());
+                    }
+                    for n in missing.iter().take(16) {
+                        e.extend(n.to_le_bytes());
+                    }
+                    self.event(&e);
+                }
+                b'U' => {
+                    b.len = u32::from_le_bytes(p[0..4].try_into().unwrap());
+                    b.crc = u32::from_le_bytes(p[4..8].try_into().unwrap());
+                    b.blocks = vec![None; (b.len as usize).div_ceil(crate::update::BLOCK)];
+                    b.state = 2;
+                }
+                b'D' if b.state == 2 => {
+                    let n = u16::from_le_bytes([p[0], p[1]]) as usize;
+                    b.blocks[n] = Some(p[2..].to_vec());
+                    if b.blocks.iter().all(Option::is_some) {
+                        let all: Vec<u8> = b.blocks.iter().flatten().flatten().copied().collect();
+                        let good =
+                            all.len() == b.len as usize && crate::update::crc32(&all) == b.crc;
+                        b.state = if good { 3 } else { 4 };
+                    }
+                }
+                b'A' if b.state == 3 && p == b.crc.to_le_bytes() => {
+                    if copy_fails {
+                        b.state = 7;
+                    } else {
+                        (b.state, b.app_len, b.app_crc) = (6, b.len, b.crc);
+                    }
+                }
+                b'X' => {
+                    b.held = false;
+                    b.state = 0;
+                    b.blocks.clear();
+                }
+                _ => {}
+            }
         }
     }
 
@@ -376,8 +497,27 @@ impl Opener for FakeOpener {
             .lock()
             .unwrap()
             .iter()
+            .filter(|(_, m)| !m.lock().unwrap().in_bootloader)
             .map(|(p, _)| p.clone())
             .collect()
+    }
+
+    fn bootloaders(&mut self) -> Vec<String> {
+        self.bus
+            .masters
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, m)| m.lock().unwrap().in_bootloader)
+            .map(|(p, _)| p.clone())
+            .collect()
+    }
+
+    fn open_bootloader(&mut self, path: &str) -> Result<Box<dyn Bootloader>> {
+        Ok(Box::new(FakeHalfKay {
+            bus: self.bus.clone(),
+            path: path.to_owned(),
+        }))
     }
 
     fn open(&mut self, path: &str) -> Result<(Box<dyn Link>, Box<dyn Link>)> {
@@ -412,7 +552,7 @@ impl Link for FakeLink {
         loop {
             {
                 let mut m = self.master.lock().unwrap();
-                if m.unplugged {
+                if m.unplugged || (m.in_bootloader && m.to_host.is_empty()) {
                     return Err(Error::Hid("unplugged".into()));
                 }
                 if self.reads
@@ -446,5 +586,43 @@ impl Link for FakeLink {
 
     fn out_packet(&self) -> usize {
         self.master.lock().unwrap().out_packet()
+    }
+}
+
+struct FakeHalfKay {
+    bus: FakeBus,
+    path: String,
+}
+
+impl Bootloader for FakeHalfKay {
+    fn write(&mut self, packet: &[u8]) -> Result<()> {
+        assert_eq!(packet.len(), crate::master_update::PACKET);
+        let next = self.bus.with(&self.path, |m| {
+            if m.busy_writes > 0 {
+                m.busy_writes -= 1;
+                return Err(Error::Hid("busy".into()));
+            }
+            if packet[..3] != [0xFF; 3] {
+                m.flashed.push(packet.to_vec());
+                return Ok(None);
+            }
+            // The jump: the new program starts, with the old EEPROM.
+            m.unplugged = true;
+            Ok(Some(FakeMaster {
+                player: m.player,
+                present: m.present,
+                high_speed: m.high_speed,
+                config: m.config,
+                groups: m.groups,
+                lights: m.lights,
+                build_tag: 0x0DDB_A115,
+                flashed: std::mem::take(&mut m.flashed),
+                ..Default::default()
+            }))
+        })?;
+        if let Some(master) = next {
+            self.bus.plug(&self.path, master);
+        }
+        Ok(())
     }
 }

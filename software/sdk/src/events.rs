@@ -58,6 +58,22 @@ pub enum Event {
         state: ConfigState,
         crc: u32,
     },
+    /// A firmware update reached a new stage
+    /// ([`Pad::update_status`](crate::Pad::update_status)).
+    UpdateProgress {
+        player: u8,
+    },
+    /// A firmware update ended; its status says how.
+    UpdateFinished {
+        player: u8,
+        ok: bool,
+    },
+    /// A master update reached a new stage
+    /// ([`Context::master_update_status`](crate::Context::master_update_status)).
+    MasterUpdateProgress,
+    MasterUpdateFinished {
+        ok: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

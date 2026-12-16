@@ -9,6 +9,10 @@
 pub(crate) const VID: u16 = 0x16C0;
 pub(crate) const PID: u16 = 0x0487;
 pub(crate) const PRODUCT: &str = "KrakenPad";
+/// PJRC's bootloader, which every Teensy shows while it can be written.
+pub(crate) const BOOTLOADER_PID: u16 = 0x0478;
+/// Guards the reboot command against a stray byte.
+pub(crate) const REBOOT_MAGIC: &[u8; 4] = b"BOOT";
 /// The vendor interface's top-level collection. The joystick shares the
 /// VID/PID but is Generic Desktop / Joystick.
 pub(crate) const USAGE_PAGE: u16 = 0xFF00;
@@ -60,6 +64,9 @@ pub(crate) mod cmd {
     pub const APPLY_LIGHTS: u8 = 0x16;
     pub const SAVE_LIGHTS: u8 = 0x17;
     pub const UNDERGLOW: u8 = 0x09;
+    pub const PASSTHROUGH: u8 = 0x0D;
+    pub const BUS_FRAME: u8 = 0x0E;
+    pub const REBOOT_BOOTLOADER: u8 = 0x0F;
 }
 
 /// A command that can't be answered in its own format: `[0x7F, code, reason]`.
@@ -69,6 +76,8 @@ pub(crate) mod evt {
     pub const PRESENCE: u8 = 0x81;
     pub const CONFIG_RESULT: u8 = 0x82;
     pub const CONFIG_RESET: u8 = 0x83;
+    /// Passthrough only: a frame heard on the bus.
+    pub const BUS_FRAME: u8 = 0x84;
 }
 
 /// FSR telemetry: records of panel u8, master µs u32, raw u16 ×4, tare u16 ×4,

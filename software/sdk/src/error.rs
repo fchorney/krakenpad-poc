@@ -29,6 +29,11 @@ pub enum Error {
     /// The master pushed the config, but its EEPROM read-back didn't match,
     /// so it won't survive a master reboot.
     SaveFailed,
+    /// This pad is already updating.
+    UpdateRunning,
+    /// This many Teensys are in their bootloader, where a master update needs
+    /// exactly one once the master has restarted.
+    Bootloaders(usize),
 }
 
 /// Why the master refused a command (`docs/USB_PROTOCOL.md` → "As built").
@@ -82,6 +87,14 @@ impl fmt::Display for Error {
             Error::InvalidGroups => f.write_str("too many sensor groups, or a name too long"),
             Error::InvalidLights => f.write_str("a light setting is out of range"),
             Error::SaveFailed => f.write_str("config sent, but the master could not save it"),
+            Error::UpdateRunning => f.write_str("an update is already running"),
+            Error::Bootloaders(0) => f.write_str("no Teensy is in its bootloader"),
+            Error::Bootloaders(n) => {
+                write!(
+                    f,
+                    "{n} Teensy(s) already in the bootloader: update or unplug them first"
+                )
+            }
         }
     }
 }

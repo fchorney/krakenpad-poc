@@ -9,6 +9,7 @@ use krakenpad::sim::Simulator;
 use crate::lights::LightsPage;
 use crate::sensors::SensorsPage;
 use crate::sim_window::SimWindow;
+use crate::updates::UpdatesPage;
 use crate::{overview, timing, worker};
 
 /// Storage key for the Sensors page's Auto view checkbox.
@@ -44,15 +45,33 @@ pub struct App {
     page: Page,
     sensors: SensorsPage,
     lights: LightsPage,
+    updates: UpdatesPage,
     sim: Option<SimWindow>,
     /// Dev aid: `KRAKENPAD_SCREENSHOT=out.bmp` saves the window once it has
     /// settled, then quits, for checking a layout without the screen.
     screenshot: Option<String>,
 }
 
-/// Saves every pad's queued edits, before the program goes.
+fn updating(pad: &krakenpad::Pad) -> bool {
+    pad.update_status().is_some_and(|s| s.running())
+}
+
+fn master_updating(sdk: &krakenpad::Context) -> bool {
+    sdk.master_update_status().is_some_and(|s| s.running())
+}
+
+/// Before the program goes: ends every update, then saves every pad's queued
+/// edits. An update past its commit is left to finish; one before it is
+/// cancelled, which releases the panels.
 fn save_pending(sdk: &krakenpad::Context) {
+    while master_updating(sdk) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
     for pad in sdk.pads() {
+        pad.cancel_update();
+        while updating(&pad) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
         if let Err(err) = pad.flush_config() {
             eprintln!("P{}: config not saved: {err}", pad.player() + 1);
         }
@@ -105,6 +124,7 @@ impl App {
                     .unwrap_or_default(),
             ),
             lights: LightsPage::default(),
+            updates: UpdatesPage::new(),
             sim: sim.map(SimWindow::new),
             screenshot: std::env::var("KRAKENPAD_SCREENSHOT").ok(),
         }
@@ -182,13 +202,26 @@ impl eframe::App for App {
                         }
                     }
                     Page::Lights => self.lights.show(ui, sdk, &pads),
-                    Page::Updates => not_built(ui, "Updates", "Master and panel firmware."),
+                    Page::Updates => {
+                        self.updates
+                            .show(ui, frame, sdk, &pads, &self.shared.lock().unwrap());
+                    }
                 });
             }
         });
 
         if let Some(sim) = &mut self.sim {
             sim.show(ui.ctx());
+        }
+
+        // Closing the window mid-update would cut it off without a word.
+        if ui.input(|i| i.viewport().close_requested())
+            && let Ok(sdk) = &self.sdk
+            && (master_updating(sdk) || sdk.pads().iter().any(updating))
+        {
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.page = Page::Updates;
         }
 
         if self.screenshot.is_some() {
@@ -228,11 +261,4 @@ fn write_bmp(path: &str, image: &egui::ColorImage) -> std::io::Result<()> {
         out.extend([c.b(), c.g(), c.r(), 255]);
     }
     std::fs::write(path, out)
-}
-
-fn not_built(ui: &mut egui::Ui, title: &str, what: &str) {
-    ui.heading(title);
-    ui.add_space(8.0);
-    ui.label(what);
-    ui.weak("Not built yet.");
 }

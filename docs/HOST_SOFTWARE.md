@@ -274,7 +274,7 @@ monitor` from `software/` prints events and live FSR values
 uses the SDK);
 the row-by-row image helper for LED
 frames; sample history for graphs (the snapshot keeps only the latest);
-passthrough and panel updates; writing master firmware over HID; clock sync
+~~passthrough and panel updates~~ (built 2026-12-16, below); ~~writing master firmware over HID~~ (built 2026-12-16, below); clock sync
 (only the probe exists); underglow; reset animations; timestamped input.
 
 ## Config app (started 2026-10-27)
@@ -468,6 +468,44 @@ and the simulator; flashed to the first pad the same day, not yet tried there).
 - Edits apply at once and save like thresholds (`Pad::queue_lights`). Config
   files carry the light settings.
 
+**Panel updates, built 2026-12-16** (tests and the simulator; a first run on the
+first pad the same day seemed to work, the user). No firmware change: it uses the passthrough the master already had.
+- **SDK** (`update.rs`): `tools/panel_update.py`'s sequence, timeouts and abort
+  rules, on a thread of its own. `Pad::start_panel_update(image, options)`
+  returns at once; `update_status`, `cancel_update` (ignored once installing has
+  begun) and the events `UpdateProgress` / `UpdateFinished`. `PanelImage`
+  refuses anything but an app linked behind the bootloader. A queued config is
+  saved first. Tested against simulated bootloaders, lost blocks included; they
+  share the SDK's reading of the protocol, so they can't catch a misreading.
+- **Updates page:** choose a `.bin`, then per pad: which panels (all by
+  default), reinstall or not, a confirmation, progress and cancel.
+- **Closing the app during an update** is refused. Cmd-Q, Ctrl-C and `kill`
+  cancel an update that hasn't begun installing, and wait for one that has.
+  A crash or SIGKILL leaves the panels held in their bootloaders until a power
+  cycle or another update.
+- The panels' LEDs hold their last frame during an update (the bootloader
+  never drives them) and go dark only as the new app starts (seen 2026-12-16).
+- **DECIDED 2026-12-16: `.bin` files for now; eventually the app points at the
+  public firmware repo by default** and updates from there.
+- **Not built:** fetching releases, panel bootloader updates
+  (`tools/panel_boot_update.py` still does those).
+
+**Master updates, built 2026-12-16** (tests and the simulator; run on master #2
+the same day, from macOS). No firmware change: the master already had the reboot command.
+- **SDK** (`master_update.rs`): reboot into HalfKay, write the image in
+  1024-byte blocks behind a 64-byte header (as `teensy_loader_cli` does for the
+  Teensy 4.0, read from its source), jump, and wait for the pad to return,
+  reporting its new build. `Context::start_master_update(player, image)`; with
+  no player it writes the Teensy already in its bootloader, which is how a
+  failed write is recovered. No cancel.
+- **Checked before anything reboots:** a sound `.hex`, inside a Teensy 4.0's
+  program flash, with its boot headers and the `KrakenPad` USB product name.
+- **Which board is in the bootloader can't be told** (PJRC's loader doesn't
+  check either), so only one may be there, and the app says so.
+- The saved config should stay, as it does through `arduino-cli upload`.
+- On Linux, writing HalfKay needs access to its hidraw device (PJRC's udev
+  rules). Not tried on Linux or Windows.
+
 **UI decisions** (the user, 2026-10-27):
 - **DECIDED: a sidebar of sections** (e.g. Overview, Sensors, Lights,
   Updates), "for now".
@@ -569,8 +607,5 @@ below).
      (above). Defaults, if the SDK ever needs them, could come from a new
      command.
 
-- How the SDK takes over bus updates (`docs/FIELD_UPDATE.md`), which today go
-  through the master's text-console passthrough. The master's side is built
-  (USB bus passthrough, commands 0x0D/0x0E, 2026-10-20; `pad_cmd.py bus-h`
-  works, with two early misses not reproduced since, `docs/BRINGUP_LOG.md`); what
-  remains is porting `tools/panel_update.py`'s logic onto it.
+- ~~How the SDK takes over bus updates.~~ Built 2026-12-16 for panel apps
+  ("Config app" → panel updates).

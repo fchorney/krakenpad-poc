@@ -45,12 +45,14 @@ mod events;
 mod fake;
 mod groups;
 mod lights;
+mod master_update;
 mod messages;
 mod pad;
 mod protocol;
 #[cfg(feature = "sim")]
 pub mod sim;
 mod transport;
+mod update;
 
 pub use config::{
     ADC_MAX, CAL_MAX, CONFIG_VERSION, ChannelConfig, DEFAULT_PRESS, DEFAULT_RELEASE,
@@ -63,11 +65,17 @@ pub use groups::{GROUP_NAME_LEN, MAX_GROUPS, SensorGroup};
 pub use lights::{
     ByteOrder, Correction, GAMMA_MAX, GAMMA_MIN, Lights, SATURATION_MAX, UNDERGLOW_GROUPS,
 };
+pub use master_update::{
+    MasterImage, MasterImageError, MasterUpdateError, MasterUpdateStage, MasterUpdateStatus,
+};
 pub use messages::{
     ClockProbe, ConfigState, DeviceInfo, FsrSample, LedFrame, LedMode, PadStatus, PanelStatus,
     SelfTest, Termination, UsbSpeed,
 };
 pub use pad::{Pad, PadSnapshot, PadStats, PanelSnapshot};
+pub use update::{
+    ImageError, PanelImage, PanelUpdate, UpdateError, UpdateOptions, UpdateStage, UpdateStatus,
+};
 
 /// This SDK's version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

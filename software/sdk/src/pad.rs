@@ -26,6 +26,7 @@ use crate::protocol::{
     Reassembler, STREAM_FSR, cmd, evt, u32_at,
 };
 use crate::transport::Link;
+use crate::update::{BusFrame, UpdateSlot};
 
 const TIMEOUT: Duration = Duration::from_secs(1);
 /// Set, reset and save config write to the master's EEPROM first.
@@ -185,7 +186,7 @@ pub(crate) struct PadShared {
     ready: Mutex<bool>,
     ready_cv: Condvar,
     state: Mutex<PadState>,
-    events: Arc<EventQueue>,
+    pub(crate) events: Arc<EventQueue>,
     reader: Mutex<Option<JoinHandle<()>>>,
     stats: Counters,
     queued: Mutex<QueuedConfig>,
@@ -193,6 +194,9 @@ pub(crate) struct PadShared {
     /// Held from taking a queued config until its write is answered, so
     /// writes reach the master in the order they were queued.
     write_lock: Mutex<()>,
+    pub(crate) update: Mutex<UpdateSlot>,
+    /// Where bus frames go while passthrough is on.
+    bus_frames: Mutex<Option<mpsc::Sender<BusFrame>>>,
 }
 
 impl PadShared {
@@ -225,6 +229,8 @@ impl PadShared {
             queued: Mutex::new(QueuedConfig::default()),
             queued_cv: Condvar::new(),
             write_lock: Mutex::new(()),
+            update: Mutex::new(UpdateSlot::default()),
+            bus_frames: Mutex::new(None),
         });
         let p = pad.clone();
         let handle = thread::Builder::new()
@@ -464,6 +470,12 @@ impl PadShared {
     }
 
     fn on_event(&self, d: &[u8]) {
+        if d.first() == Some(&evt::BUS_FRAME) && d.len() >= 3 {
+            if let Some(tx) = self.bus_frames.lock().unwrap().as_ref() {
+                let _ = tx.send((d[1], d[2], d[3..].to_vec()));
+            }
+            return;
+        }
         let e = match d.first() {
             Some(&evt::PRESENCE) if d.len() >= 3 => PanelEvent::Presence {
                 panel: d[1],
@@ -1062,6 +1074,55 @@ impl Pad {
         match PadShared::status_byte(&r)? {
             0 => Ok(()),
             _ => Err(Error::Protocol("underglow status")),
+        }
+    }
+
+    /// The master stops its own bus traffic and forwards frames both ways.
+    pub(crate) fn enter_passthrough(&self) -> Result<mpsc::Receiver<BusFrame>> {
+        let (tx, rx) = mpsc::channel();
+        *self.inner.bus_frames.lock().unwrap() = Some(tx);
+        self.passthrough(true)?;
+        Ok(rx)
+    }
+
+    pub(crate) fn leave_passthrough(&self) -> Result<()> {
+        self.inner.bus_frames.lock().unwrap().take();
+        self.passthrough(false)
+    }
+
+    fn passthrough(&self, on: bool) -> Result<()> {
+        let r = self.inner.command(cmd::PASSTHROUGH, &[on as u8], TIMEOUT)?;
+        match PadShared::status_byte(&r)? {
+            0 => Ok(()),
+            _ => Err(Error::Protocol("passthrough status")),
+        }
+    }
+
+    /// One frame onto the bus, waiting for the master to take it: that paces a
+    /// stream of them.
+    pub(crate) fn bus_frame(&self, code: u8, addr: u8, payload: &[u8]) -> Result<()> {
+        let mut args = vec![code, addr];
+        args.extend_from_slice(payload);
+        let r = self.inner.command(cmd::BUS_FRAME, &args, TIMEOUT)?;
+        match PadShared::status_byte(&r)? {
+            0 => Ok(()),
+            _ => Err(Error::Protocol("bus frame status")),
+        }
+    }
+
+    /// The master restarts into the Teensy's bootloader and leaves the bus.
+    pub(crate) fn reboot_to_bootloader(&self) -> Result<()> {
+        match self
+            .inner
+            .command(cmd::REBOOT_BOOTLOADER, protocol::REBOOT_MAGIC, TIMEOUT)
+        {
+            Ok(r) => match PadShared::status_byte(&r)? {
+                0 => Ok(()),
+                _ => Err(Error::Protocol("reboot status")),
+            },
+            // It can be gone before its answer is read.
+            Err(Error::Disconnected) => Ok(()),
+            Err(e) => Err(e),
         }
     }
 

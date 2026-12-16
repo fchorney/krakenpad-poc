@@ -4,7 +4,8 @@ use std::ffi::CString;
 
 use crate::error::{Error, Result};
 use crate::protocol::{
-    OUT_PACKET_MAX, OUT_PACKET_MIN, PID, PRODUCT, USAGE, USAGE_PAGE, VID, out_report_size,
+    BOOTLOADER_PID, OUT_PACKET_MAX, OUT_PACKET_MIN, PID, PRODUCT, USAGE, USAGE_PAGE, VID,
+    out_report_size,
 };
 
 /// One open handle on a pad's vendor interface. Each pad has two: the reader
@@ -24,6 +25,26 @@ pub(crate) trait Opener: Send {
     fn scan(&mut self) -> Vec<String>;
     /// The (reader, writer) pair for one path.
     fn open(&mut self, path: &str) -> Result<(Box<dyn Link>, Box<dyn Link>)>;
+    /// Paths of every Teensy in its bootloader, as of this call.
+    fn bootloaders(&mut self) -> Vec<String>;
+    fn open_bootloader(&mut self, path: &str) -> Result<Box<dyn Bootloader>>;
+}
+
+/// PJRC's HalfKay, open for writing.
+pub(crate) trait Bootloader: Send {
+    /// One report, without the report ID. An error may only mean it is busy.
+    fn write(&mut self, packet: &[u8]) -> Result<()>;
+}
+
+struct HidBootloader(hidapi::HidDevice);
+
+impl Bootloader for HidBootloader {
+    fn write(&mut self, packet: &[u8]) -> Result<()> {
+        let mut out = vec![0; 1 + packet.len()];
+        out[1..].copy_from_slice(packet);
+        self.0.write(&out)?;
+        Ok(())
+    }
 }
 
 /// The SDK's own hidapi context. hidapi 2.6 allows several in one process, so
@@ -63,6 +84,27 @@ impl Opener for HidOpener {
         let reader = HidLink::open(&self.api, &c)?;
         let writer = HidLink::open(&self.api, &c)?;
         Ok((Box::new(reader), Box::new(writer)))
+    }
+
+    fn bootloaders(&mut self) -> Vec<String> {
+        if self.api.refresh_devices().is_err() {
+            return Vec::new();
+        }
+        let mut found: Vec<String> = self
+            .api
+            .device_list()
+            .filter(|d| d.vendor_id() == VID && d.product_id() == BOOTLOADER_PID)
+            .map(|d| d.path().to_string_lossy().into_owned())
+            .collect();
+        // hidapi may list one device once per usage.
+        found.sort();
+        found.dedup();
+        found
+    }
+
+    fn open_bootloader(&mut self, path: &str) -> Result<Box<dyn Bootloader>> {
+        let c = CString::new(path).map_err(|_| Error::Hid("path contains NUL".into()))?;
+        Ok(Box::new(HidBootloader(self.api.open_path(&c)?)))
     }
 }
 

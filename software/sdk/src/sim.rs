@@ -241,7 +241,8 @@ impl Shared {
                 // Once the host saves a config, a reset is behind it.
                 s.pad.config_was_reset = m.was_reset;
                 let config = PadConfig::from_bytes(&m.config).unwrap_or_default();
-                let present = m.present;
+                // A master in passthrough polls nobody.
+                let present = if m.passthrough { 0 } else { m.present };
                 for p in (0..NUM_PANELS).filter(|p| present >> p & 1 != 0) {
                     let mut raw = [0u16; NUM_CHANNELS];
                     for (ch, r) in raw.iter_mut().enumerate() {

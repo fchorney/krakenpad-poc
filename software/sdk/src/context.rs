@@ -1,12 +1,14 @@
 //! The context: finds pads, keeps them by player ID, and owns the event queue.
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use crate::error::{Error, Result};
 use crate::events::{Event, EventQueue, RejectReason};
+use crate::master_update::MasterSlot;
 use crate::pad::{Pad, PadShared};
 use crate::protocol::PROTOCOL_VERSION;
 use crate::transport::{HidOpener, Opener};
@@ -16,10 +18,15 @@ pub(crate) const SCAN_INTERVAL: Duration = Duration::from_secs(1);
 /// Player IDs 0–3 are P1–P4; 4–7 are reserved.
 const MAX_PLAYERS: u8 = 4;
 
-struct Shared {
+pub(crate) struct Shared {
     /// Registered pads, at most one per player ID.
     pads: Mutex<Vec<Arc<PadShared>>>,
-    events: Arc<EventQueue>,
+    pub(crate) events: Arc<EventQueue>,
+    /// Locked for each scan or open, never across a wait.
+    pub(crate) opener: Mutex<Box<dyn Opener>>,
+    pub(crate) master: MasterSlot,
+    /// Teensys in their bootloader, as of the last scan.
+    pub(crate) bootloaders: AtomicUsize,
     stop: Mutex<bool>,
     stop_cv: Condvar,
 }
@@ -28,6 +35,20 @@ impl Shared {
     fn stopped(&self) -> bool {
         *self.stop.lock().unwrap()
     }
+
+    /// The connected pads, in player order.
+    pub(crate) fn pads(&self) -> Vec<Pad> {
+        let mut pads: Vec<Pad> = self
+            .pads
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|p| !p.finished())
+            .map(|p| Pad { inner: p.clone() })
+            .collect();
+        pads.sort_by_key(|p| p.player());
+        pads
+    }
 }
 
 /// One per program: it manages every pad (up to four, by the master's
@@ -35,7 +56,7 @@ impl Shared {
 /// notices when they go; [`Event`]s report both. Safe to share between
 /// threads. Dropping it closes every pad.
 pub struct Context {
-    shared: Arc<Shared>,
+    pub(crate) shared: Arc<Shared>,
     manager: Option<JoinHandle<()>>,
 }
 
@@ -48,13 +69,16 @@ impl Context {
         let shared = Arc::new(Shared {
             pads: Mutex::new(Vec::new()),
             events: Arc::new(EventQueue::new()),
+            opener: Mutex::new(opener),
+            master: MasterSlot::default(),
+            bootloaders: AtomicUsize::new(0),
             stop: Mutex::new(false),
             stop_cv: Condvar::new(),
         });
         let s = shared.clone();
         let manager = thread::Builder::new()
             .name("krakenpad-manager".into())
-            .spawn(move || manager_loop(s, opener, interval))
+            .spawn(move || manager_loop(s, interval))
             .map_err(|e| Error::Hid(format!("could not start the manager thread: {e}")))?;
         Ok(Context {
             shared,
@@ -64,17 +88,7 @@ impl Context {
 
     /// The connected pads, in player order.
     pub fn pads(&self) -> Vec<Pad> {
-        let mut pads: Vec<Pad> = self
-            .shared
-            .pads
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|p| !p.finished())
-            .map(|p| Pad { inner: p.clone() })
-            .collect();
-        pads.sort_by_key(|p| p.player());
-        pads
+        self.shared.pads()
     }
 
     pub fn pad(&self, player: u8) -> Option<Pad> {
@@ -123,7 +137,7 @@ impl Drop for Context {
     }
 }
 
-fn manager_loop(shared: Arc<Shared>, mut opener: Box<dyn Opener>, interval: Duration) {
+fn manager_loop(shared: Arc<Shared>, interval: Duration) {
     // Refused masters, by path, until unplugged; otherwise each scan would
     // refuse (and report) the same one again.
     let mut refused: HashSet<String> = HashSet::new();
@@ -139,7 +153,12 @@ fn manager_loop(shared: Arc<Shared>, mut opener: Box<dyn Opener>, interval: Dura
             p.shutdown();
         }
 
-        let found = opener.scan();
+        let (found, waiting) = {
+            let mut opener = shared.opener.lock().unwrap();
+            let found = opener.scan();
+            (found, opener.bootloaders().len())
+        };
+        shared.bootloaders.store(waiting, Ordering::Relaxed);
         refused.retain(|path| found.contains(path));
         let open: HashSet<String> = shared
             .pads
@@ -152,10 +171,7 @@ fn manager_loop(shared: Arc<Shared>, mut opener: Box<dyn Opener>, interval: Dura
             if shared.stopped() {
                 break;
             }
-            if !open.contains(&path)
-                && !refused.contains(&path)
-                && !connect(&shared, opener.as_mut(), &path)
-            {
+            if !open.contains(&path) && !refused.contains(&path) && !connect(&shared, &path) {
                 refused.insert(path);
             }
         }
@@ -173,8 +189,10 @@ fn manager_loop(shared: Arc<Shared>, mut opener: Box<dyn Opener>, interval: Dura
 /// Opens, handshakes and registers one master. False if it was refused for
 /// good (until replugged); a failure that may pass, such as a timeout while
 /// the master is busy, returns true and is retried on the next scan.
-fn connect(shared: &Shared, opener: &mut dyn Opener, path: &str) -> bool {
-    let Ok((reader, writer)) = opener.open(path) else {
+fn connect(shared: &Shared, path: &str) -> bool {
+    // Its own statement, so the opener is free during the handshake.
+    let opened = shared.opener.lock().unwrap().open(path);
+    let Ok((reader, writer)) = opened else {
         return true;
     };
     let Ok(pad) = PadShared::start(path, reader, writer, shared.events.clone()) else {
@@ -223,14 +241,15 @@ fn connect(shared: &Shared, opener: &mut dyn Opener, path: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Instant;
 
     use super::*;
     use crate::config::{ChannelConfig, PadConfig};
     use crate::error::DeviceError;
     use crate::fake::{FakeBus, FakeMaster};
+    use crate::master_update::{MasterImage, MasterUpdateStatus};
     use crate::messages::{ConfigState, LedFrame, LedMode};
+    use crate::update::{PanelImage, PanelUpdate, UpdateError, UpdateOptions, UpdateStatus};
 
     const WAIT: Duration = Duration::from_secs(3);
 
@@ -748,5 +767,222 @@ mod tests {
         );
         assert_eq!(next(&ctx), Event::PadConnected { player: 0 });
         assert!(calls.load(Ordering::SeqCst) >= 1);
+    }
+
+    fn update(
+        bus: &FakeBus,
+        options: UpdateOptions,
+        cancel: bool,
+    ) -> (Context, Pad, PanelImage, UpdateStatus) {
+        let ctx = context(bus);
+        until(&ctx, |e| matches!(e, Event::PadConnected { .. }));
+        let pad = ctx.pad(0).unwrap();
+        let image = PanelImage::new(crate::update::tests::image(20_001)).unwrap();
+        pad.start_panel_update(&image, options).unwrap();
+        assert_eq!(
+            pad.start_panel_update(&image, options),
+            Err(Error::UpdateRunning)
+        );
+        if cancel {
+            pad.cancel_update();
+        }
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while pad.update_status().unwrap().running() {
+            assert!(Instant::now() < deadline, "update never finished");
+            thread::sleep(Duration::from_millis(20));
+        }
+        let status = pad.update_status().unwrap();
+        (ctx, pad, image, status)
+    }
+
+    #[test]
+    fn an_update_lands_on_the_selected_panels_despite_lost_blocks() {
+        let bus = FakeBus::new();
+        bus.plug(
+            "a",
+            FakeMaster {
+                present: 0x0FF,
+                drop_every: Some(50),
+                ..Default::default()
+            },
+        );
+        let options = UpdateOptions {
+            panels: 0x1FD,
+            force: false,
+        };
+        let (ctx, _pad, image, s) = update(&bus, options, false);
+        assert_eq!(s.result, Some(Ok(())));
+        assert_eq!(s.blocks_sent, s.blocks);
+        assert_eq!(s.panels[0], PanelUpdate::Installed);
+        assert_eq!(s.panels[1], PanelUpdate::Unknown, "not selected");
+        assert_eq!(s.panels[8], PanelUpdate::NoReply);
+        bus.with("a", |m| {
+            assert!(!m.passthrough);
+            for (i, b) in m.boot.iter().enumerate() {
+                let want = if i == 1 || i == 8 { 0 } else { image.crc32() };
+                assert_eq!(b.app_crc, want, "panel {i}");
+                assert!(!b.held, "panel {i} released");
+            }
+        });
+        until(&ctx, |e| {
+            matches!(
+                e,
+                Event::UpdateFinished {
+                    player: 0,
+                    ok: true
+                }
+            )
+        });
+    }
+
+    #[test]
+    fn panels_already_on_the_image_are_left_alone() {
+        let bus = FakeBus::new();
+        let crc = PanelImage::new(crate::update::tests::image(20_001))
+            .unwrap()
+            .crc32();
+        let mut m = FakeMaster::default();
+        m.boot.iter_mut().for_each(|b| b.app_crc = crc);
+        bus.plug("a", m);
+        let (_ctx, _pad, _image, s) = update(&bus, UpdateOptions::default(), false);
+        assert_eq!(s.result, Some(Ok(())));
+        assert_eq!(s.panels, [PanelUpdate::UpToDate; 9]);
+        assert_eq!(s.blocks_sent, 0);
+        bus.with("a", |m| assert!(m.boot.iter().all(|b| !b.held)));
+    }
+
+    #[test]
+    fn cancelling_releases_the_panels_unchanged() {
+        let bus = FakeBus::new();
+        bus.plug("a", FakeMaster::default());
+        let (_ctx, _pad, _image, s) = update(&bus, UpdateOptions::default(), true);
+        assert_eq!(s.result, Some(Err(UpdateError::Cancelled)));
+        assert!(!s.committed);
+        bus.with("a", |m| {
+            assert!(!m.passthrough);
+            assert!(m.boot.iter().all(|b| !b.held && b.app_crc == 0));
+        });
+    }
+
+    #[test]
+    fn a_failure_after_the_commit_leaves_every_panel_held() {
+        let bus = FakeBus::new();
+        bus.plug(
+            "a",
+            FakeMaster {
+                copy_fails: Some(4),
+                ..Default::default()
+            },
+        );
+        let (_ctx, _pad, _image, s) = update(&bus, UpdateOptions::default(), false);
+        assert!(s.committed);
+        assert!(matches!(
+            s.result,
+            Some(Err(UpdateError::Panel { panel: 4, .. }))
+        ));
+        bus.with("a", |m| {
+            assert!(!m.passthrough);
+            assert!(m.boot.iter().all(|b| b.held));
+        });
+    }
+
+    #[test]
+    fn no_panels_is_an_error() {
+        let bus = FakeBus::new();
+        bus.plug(
+            "a",
+            FakeMaster {
+                present: 0,
+                ..Default::default()
+            },
+        );
+        let (_ctx, _pad, _image, s) = update(&bus, UpdateOptions::default(), false);
+        assert_eq!(s.result, Some(Err(UpdateError::NoPanels)));
+    }
+
+    fn master_update(ctx: &Context, player: Option<u8>) -> MasterUpdateStatus {
+        let image = MasterImage::from_hex(crate::master_update::tests::hex().as_bytes()).unwrap();
+        ctx.start_master_update(player, &image).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while ctx.master_update_status().unwrap().running() {
+            assert!(Instant::now() < deadline, "update never finished");
+            thread::sleep(Duration::from_millis(10));
+        }
+        ctx.master_update_status().unwrap()
+    }
+
+    #[test]
+    fn a_master_update_writes_the_image_and_the_pad_comes_back() {
+        let bus = FakeBus::new();
+        bus.plug(
+            "a",
+            FakeMaster {
+                busy_writes: 3,
+                ..Default::default()
+            },
+        );
+        let ctx = context(&bus);
+        until(&ctx, |e| matches!(e, Event::PadConnected { .. }));
+        let s = master_update(&ctx, Some(0));
+        assert_eq!(s.result, Some(Ok(0x0DDB_A115)));
+        assert_eq!(s.blocks_written, s.blocks);
+        bus.with("a", |m| {
+            let at: Vec<u8> = m.flashed.iter().map(|p| p[1]).collect();
+            assert_eq!(at, [0x00, 0x10, 0x18]);
+        });
+        until(&ctx, |e| {
+            matches!(e, Event::MasterUpdateFinished { ok: true })
+        });
+        assert_eq!(ctx.pad(0).unwrap().info().build_tag, 0x0DDB_A115);
+    }
+
+    fn waiting(ctx: &Context, n: usize) {
+        let deadline = Instant::now() + WAIT;
+        while ctx.bootloaders_waiting() != n {
+            assert!(Instant::now() < deadline, "never saw {n} bootloaders");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn a_master_already_in_its_bootloader_can_be_written() {
+        let bus = FakeBus::new();
+        bus.plug(
+            "a",
+            FakeMaster {
+                in_bootloader: true,
+                ..Default::default()
+            },
+        );
+        let ctx = context(&bus);
+        waiting(&ctx, 1);
+        assert_eq!(master_update(&ctx, None).result, Some(Ok(0x0DDB_A115)));
+    }
+
+    #[test]
+    fn a_master_update_needs_exactly_one_bootloader() {
+        let bus = FakeBus::new();
+        bus.plug("a", FakeMaster::default());
+        let ctx = context(&bus);
+        until(&ctx, |e| matches!(e, Event::PadConnected { .. }));
+        let image = MasterImage::from_hex(crate::master_update::tests::hex().as_bytes()).unwrap();
+        assert_eq!(
+            ctx.start_master_update(None, &image),
+            Err(Error::Bootloaders(0))
+        );
+        bus.plug(
+            "b",
+            FakeMaster {
+                in_bootloader: true,
+                ..Default::default()
+            },
+        );
+        waiting(&ctx, 1);
+        assert_eq!(
+            ctx.start_master_update(Some(0), &image),
+            Err(Error::Bootloaders(1))
+        );
+        assert_eq!(ctx.master_update_status(), None);
+        bus.with("a", |m| assert!(!m.in_bootloader, "not restarted"));
     }
 }

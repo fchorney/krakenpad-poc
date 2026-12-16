@@ -3691,3 +3691,20 @@ matched the copy read before flashing, re-press 960 or the press value where
 higher (974), default timing. Status 9/9 matching, 0 panel CRC errors, DR
 terminated; 10 s stream 110 Hz per panel, 0 gaps. Presses not checked (nobody
 on the pad).
+
+## 2026-12-16: first panel update from the config app (master #2)
+
+The user updated the first pad's panels from a `.bin` on the Updates page: "I
+think it worked". The LEDs did not go dark until the reboot at the end. Which
+panels and whether "Reinstall" was ticked aren't recorded. Read back afterwards
+(`pad_cmd.py status`): master `F4E9F89A`, 9/9 answering, configs matching, 0
+panel CRC errors, DR terminated, panels report `E441057B` (the tag they already
+had).
+
+## 2026-12-16: first master update from the config app (master #2)
+
+The user updated master #2 from `master.ino.hex` on the Updates page, on macOS:
+"looks like it worked". Read back with `pad_cmd.py`: build `37CD01D1` (from
+`F4E9F89A`; it is the hash of the new image's compile time, so the write
+happened), 9/9 answering, configs matching, 0 panel CRC errors, light settings
+present. Sensor groups not checked. Recovery from the bootloader not exercised.

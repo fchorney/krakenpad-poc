@@ -15,6 +15,7 @@ migrated). The golden copy is reserved but not implemented. The pieces:
 | master passthrough (`P`) | `firmware/master/master.ino` |
 | master USB passthrough for the SDK (vendor commands 0x0D/0x0E, built 2026-10-20, not yet run; `tools/pad_cmd.py bus-h` exercises it) | `firmware/master/master.ino`, `docs/USB_PROTOCOL.md` |
 | host tool | `tools/panel_update.py` |
+| the same in the SDK and config app (built 2026-12-16, first run on a pad the same day) | `software/sdk/src/update.rs`, `docs/HOST_SOFTWARE.md` → "Config app" |
 | host test (real bootloader C, simulated bus) | `firmware/panel/c/bootloader/host_test/` |
 
 The original 2026-07-27 specification is in
@@ -483,7 +484,9 @@ All decided 2026-10-18.
   application**, because the code then exists once and works under every
   future app. The spec's version needed the receiver twice anyway: in the app,
   and in the bootloader for the broken-app recovery path. The cost is that
-  panels reboot for an update, and the LEDs go dark for it. The user noted that
+  panels reboot for an update, and the LEDs ~~go dark for it~~ hold their last
+  frame until the new app starts (the bootloader never drives them; seen
+  2026-12-16). The user noted that
   an in-app receiver could show progress on the panel LEDs; not useful yet,
   revisit if wanted.
 - **DECIDED 2026-10-18: golden copy and DIP-14 restore deferred.** The 200 ms

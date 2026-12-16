@@ -178,7 +178,8 @@ not a dead one.
 - **The master:** a vendor-interface command reboots it into the Teensy's own
   bootloader (PJRC's HalfKay), and the SDK writes the new firmware over HID
   itself, following the protocol in PJRC's open-source `teensy_loader_cli`
-  (details to check against its source for the Teensy 4.0 when built). Users
+  (~~details to check against its source for the Teensy 4.0 when built~~ built
+  2026-12-16, `docs/HOST_SOFTWARE.md` → "Config app", run on master #2 the same day). Users
   install nothing extra to update the master.
 - **Order when both need it: master first, then panels.** Panel updates run
   through the master, so a new panel image may rely on new master behaviour,
