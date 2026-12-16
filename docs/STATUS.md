@@ -221,6 +221,13 @@ DeadSync integration (the user, 2026-10-23): `docs/TIMESTAMPED_INPUT.md`.
 
 ## Next steps (firmware/software)
 
+- **Config app, Tester page: planned 2026-12-16; phase 1, the timing core,
+  built 2026-12-16** (`docs/TESTER.md`):
+  a small dance game for dialling a pad in. **DECIDED: audio and timing as good
+  as DeadSync or better**, using code adapted from it; the app becomes GPL-3.0.
+  Measured: audio on the MacBook speakers 3 µs sd; a pad's 10 ms repeats 60 µs
+  sd, p99 124 µs, none missed. 56 steps to the click all registered, sd 12 ms
+  including the player. **NEXT: phase 2, the page.**
 - **Config app, NEXT (the user, 2026-12-16), one session each:**
   1. ~~**Apply now, save later**~~ **Built 2026-12-16** (USB protocol 4:
      apply config 0x13, save config 0x14; `docs/HOST_SOFTWARE.md` → "Config

@@ -2,6 +2,7 @@
 //!
 //!     cargo run -p krakenpad-config                (from software/)
 //!     cargo run -p krakenpad-config -- --sim       (simulated pads, no hardware)
+//!     cargo run --release -p krakenpad-config -- --timing-test [seconds]
 
 mod app;
 mod files;
@@ -11,6 +12,7 @@ mod overview;
 mod presets;
 mod sensors;
 mod sim_window;
+mod tester;
 mod timing;
 mod updates;
 mod worker;
@@ -20,13 +22,20 @@ use krakenpad::sim::{SimPad, Simulator};
 
 fn main() -> eframe::Result {
     let mut sim = None;
-    for arg in std::env::args().skip(1) {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
         match arg.as_str() {
             "--sim" => sim = Some(demo_pads()),
-            _ => {
-                eprintln!("usage: krakenpad-config [--sim]");
-                std::process::exit(2);
+            "--timing-test" => {
+                let seconds = args.next().map_or(Ok(30), |s| s.parse());
+                let Ok(seconds) = seconds else { usage() };
+                if let Err(e) = tester::timing_test::run(seconds) {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+                return Ok(());
             }
+            _ => usage(),
         }
     }
     // Before the event loop starts: on macOS, hidapi's enumeration runs the
@@ -53,6 +62,11 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| Ok(Box::new(app::App::new(cc, sdk, sim)))),
     )
+}
+
+fn usage() -> ! {
+    eprintln!("usage: krakenpad-config [--sim | --timing-test [seconds]]");
+    std::process::exit(2);
 }
 
 /// Two pads to build the window against: P1 as it should be, and P2 with

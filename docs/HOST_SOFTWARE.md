@@ -331,6 +331,11 @@ reset", unsaved console edits and bus passthrough. An event log sits below.
   on that page. eframe's own screenshot hook works only with its glow
   renderer.
 
+**Tester page (planned 2026-12-16):** a small dance game for setting
+thresholds, re-press and timing. Design and decisions: `docs/TESTER.md`.
+**DECIDED 2026-12-16: the config app becomes GPL-3.0**, so it can use DeadSync
+code; the SDK takes none of it.
+
 **Changed 2026-12-16** (the user), replacing the matching points above and
 below:
 - **DECIDED 2026-12-16: custom groups are stored on the master**, because they
