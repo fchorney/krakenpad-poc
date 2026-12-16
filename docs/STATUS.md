@@ -256,8 +256,8 @@ DeadSync integration (the user, 2026-10-23): `docs/TIMESTAMPED_INPUT.md`.
     colour correction for KrakenPad mode (white balance, colour balance, gamma),
     applied to every incoming colour.
   - **DECIDED:** the master applies the correction, so games needn't know about
-    it. Not decided: whether underglow gets its own (suggested: yes, its WS2811
-    strips differ from the panels' WS2815s). The underglow byte order per pad is also needed
+    it. **The underglow has its own correction
+    settings** (its WS2811 strips differ from the panels' WS2815s). The underglow byte order per pad is also needed
     (`docs/USB_PROTOCOL.md`).
 
 - **2026-12-16, the user:** the app has been used on the real pad while being
