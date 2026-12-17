@@ -35,6 +35,26 @@ impl Pattern {
     ];
 }
 
+/// Where a gallop's extra step goes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum Side {
+    /// Following the beat.
+    #[default]
+    After,
+    /// Leading into the beat.
+    Before,
+    /// One gallop each way, starting after.
+    Alternating,
+}
+
+impl Side {
+    pub const ALL: [(Side, &str); 3] = [
+        (Side::After, "after the beat"),
+        (Side::Before, "before the beat"),
+        (Side::Alternating, "alternating"),
+    ];
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Spec {
     pub pattern: Pattern,
@@ -46,6 +66,11 @@ pub struct Spec {
     pub run: u32,
     /// Rows from one gallop to the next.
     pub gallop_every: u32,
+    /// Rows between a gallop's two steps.
+    pub gallop_gap: u32,
+    pub gallop_side: Side,
+    /// Rows the extra step is moved off its note: less than zero is early.
+    pub gallop_shift: i32,
     pub holds: bool,
     pub mines: bool,
     pub seed: u64,
@@ -263,12 +288,40 @@ pub fn generate(spec: &Spec) -> Vec<Note> {
     let first = COUNT_IN_BEATS * ROWS_PER_BEAT;
     let step = ROWS_PER_BEAT / spec.per_beat.clamp(1, 6);
     let rows: Vec<u32> = if spec.pattern == Pattern::Gallops {
-        // Two steps a sixteenth apart, then a rest.
+        // Two steps close together, then a rest. One of them is on the beat.
         let every = spec.gallop_every.max(ROWS_PER_BEAT / 2);
-        (0..beats * ROWS_PER_BEAT)
+        let mut rows: Vec<u32> = (0..beats * ROWS_PER_BEAT)
             .step_by(every as usize)
-            .flat_map(|r| [first + r, first + r + 12])
-            .collect()
+            .enumerate()
+            .flat_map(|(n, r)| {
+                let on = first + r;
+                let before = match spec.gallop_side {
+                    Side::After => false,
+                    Side::Before => true,
+                    Side::Alternating => n % 2 == 1,
+                };
+                // A shift is in time, so it widens the gap on one side of the
+                // beat and narrows it on the other.
+                let shift = if before {
+                    -spec.gallop_shift
+                } else {
+                    spec.gallop_shift
+                };
+                let gap = spec
+                    .gallop_gap
+                    .saturating_add_signed(shift)
+                    .clamp(1, every - 1);
+                if before {
+                    [on - gap, on]
+                } else {
+                    [on, on + gap]
+                }
+            })
+            .collect();
+        // Alternating, neighbouring gallops can meet or pass each other.
+        rows.sort_unstable();
+        rows.dedup();
+        rows
     } else {
         (0..beats * ROWS_PER_BEAT / step)
             .map(|n| first + n * step)
@@ -380,6 +433,9 @@ mod tests {
                 _ => 2,
             },
             gallop_every: 48,
+            gallop_gap: 12,
+            gallop_side: Default::default(),
+            gallop_shift: 0,
             holds: false,
             mines: false,
             seed,
@@ -528,6 +584,55 @@ mod tests {
         });
         let rows: Vec<u32> = notes.iter().take(4).map(|n| n.row - 192).collect();
         assert_eq!(rows, [0, 12, 96, 108]);
+    }
+
+    #[test]
+    fn a_swung_gallop_moves_the_extra_step_early_or_late() {
+        // A 16th is 12 rows and a 64th is 3.
+        for (side, shift, expected) in [
+            (Side::After, -3, [0, 9]),
+            (Side::After, 3, [0, 15]),
+            (Side::Before, -3, [-15, 0]),
+            (Side::Before, 3, [-9, 0]),
+        ] {
+            let notes = generate(&Spec {
+                gallop_side: side,
+                gallop_shift: shift,
+                ..spec(Pattern::Gallops, Lanes::Four, 1)
+            });
+            let rows: Vec<i32> = notes.iter().take(2).map(|n| n.row as i32 - 192).collect();
+            assert_eq!(rows, expected, "{side:?} {shift}");
+        }
+    }
+
+    #[test]
+    fn alternating_gallops_that_meet_share_the_step() {
+        // Half a beat apart: the second leads in on the first one's last step.
+        let notes = generate(&Spec {
+            gallop_side: Side::Alternating,
+            gallop_every: 24,
+            ..spec(Pattern::Gallops, Lanes::Four, 1)
+        });
+        let rows: Vec<u32> = notes.iter().take(4).map(|n| n.row - 192).collect();
+        assert_eq!(rows, [0, 12, 24, 48]);
+    }
+
+    #[test]
+    fn a_gallop_takes_its_gap_and_either_side_of_the_beat() {
+        // A 64th is 3 rows.
+        for (side, expected) in [
+            (Side::After, [0, 3, 48, 51]),
+            (Side::Before, [-3, 0, 45, 48]),
+            (Side::Alternating, [0, 3, 45, 48]),
+        ] {
+            let notes = generate(&Spec {
+                gallop_gap: 3,
+                gallop_side: side,
+                ..spec(Pattern::Gallops, Lanes::Four, 1)
+            });
+            let rows: Vec<i32> = notes.iter().take(4).map(|n| n.row as i32 - 192).collect();
+            assert_eq!(rows, expected);
+        }
     }
 
     #[test]

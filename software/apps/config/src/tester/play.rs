@@ -14,7 +14,7 @@ use super::engine::{self, DeviceDesc, Faults, PlaySetup, State};
 use super::judge::{Grade, Judge, Preset, Windows};
 use super::notefield::{self, grade_colour};
 use super::padview;
-use super::patterns::{Pattern, Spec, generate};
+use super::patterns::{Pattern, Side, Spec, generate};
 use super::report::{BINS, QUICK_MS, Report};
 use super::session::Info;
 use crate::overview::NAMES;
@@ -30,6 +30,9 @@ pub struct PlaySettings {
     switch_run: u32,
     trill_run: u32,
     gallop_every: u32,
+    gallop_gap: u32,
+    gallop_side: Side,
+    gallop_shift: i32,
     holds: bool,
     mines: bool,
     seed: u64,
@@ -55,6 +58,9 @@ impl Default for PlaySettings {
             switch_run: 2,
             trill_run: 8,
             gallop_every: 48,
+            gallop_gap: 12,
+            gallop_side: Side::After,
+            gallop_shift: 0,
             holds: false,
             mines: false,
             seed: 1,
@@ -70,13 +76,27 @@ impl Default for PlaySettings {
     }
 }
 
-const GALLOP_EVERY: [(u32, &str); 5] = [
+const GALLOP_EVERY: [(u32, &str); 6] = [
+    (24, "½ beat"),
     (48, "1 beat"),
     (72, "1½ beats"),
     (96, "2 beats"),
     (144, "3 beats"),
     (192, "4 beats"),
 ];
+
+/// Rows between a gallop's two steps, by the note that far apart.
+const GALLOP_GAP: [(u32, &str); 6] = [
+    (16, "12th"),
+    (12, "16th"),
+    (8, "24th"),
+    (6, "32nd"),
+    (4, "48th"),
+    (3, "64th"),
+];
+
+/// Rows the extra step is moved, a 64th either way.
+const GALLOP_SHIFT: [(i32, &str); 3] = [(0, "on time"), (-3, "a 64th early"), (3, "a 64th late")];
 
 const PER_BEAT: [(u32, &str); 5] = [
     (1, "4th"),
@@ -106,6 +126,14 @@ impl PlaySettings {
             measures: self.measures,
             run: self.run_length(),
             gallop_every: self.gallop_every,
+            gallop_gap: self.gallop_gap,
+            gallop_side: self.gallop_side,
+            // Only a 16th swings; other gaps are chosen outright.
+            gallop_shift: if self.gallop_gap == 12 {
+                self.gallop_shift
+            } else {
+                0
+            },
             holds: self.holds,
             mines: self.mines,
             seed: self.seed,
@@ -147,6 +175,9 @@ impl PlaySettings {
             measures: self.measures,
             run: self.run_length(),
             gallop_every_rows: self.gallop_every,
+            gallop_gap_rows: self.gallop_gap,
+            gallop_side: name(&Side::ALL, self.gallop_side),
+            gallop_shift_rows: self.gallop_shift,
             holds: self.holds,
             mines: self.mines,
             seed: self.seed,
@@ -199,11 +230,23 @@ impl PlaySettings {
             ui.end_row();
             ui.label("Notes");
             if self.pattern == Pattern::Gallops {
-                ui.weak("Pairs a 16th apart");
+                ui.horizontal(|ui| {
+                    combo(ui, "gallop-gap", &mut self.gallop_gap, &GALLOP_GAP);
+                    ui.label("gallops, the extra step");
+                    combo(ui, "gallop-side", &mut self.gallop_side, &Side::ALL);
+                });
             } else {
                 combo(ui, "per-beat", &mut self.per_beat, &PER_BEAT);
             }
             ui.end_row();
+            if self.pattern == Pattern::Gallops && self.gallop_gap == 12 {
+                ui.label("Swing");
+                ui.horizontal(|ui| {
+                    ui.label("The extra step is");
+                    combo(ui, "gallop-shift", &mut self.gallop_shift, &GALLOP_SHIFT);
+                });
+                ui.end_row();
+            }
             ui.label("Measures");
             ui.add(egui::DragValue::new(&mut self.measures).range(2..=128));
             ui.end_row();

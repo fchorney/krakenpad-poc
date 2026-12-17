@@ -2,8 +2,8 @@
 
 **Status: planned 2026-12-16; phase 1 (timing core) built, run on a pad with
 presses 2026-12-16. Phases 2 (free loop, calibration) and 3 (play) built
-2026-12-16, and phase 4 (runs) the same day, none yet tried with steps on a
-pad.** A "Tester" page in
+2026-12-16, and phase 4 (runs) the same day. Tried on a pad by the user the
+same day: "seems to work well".** A "Tester" page in
 `software/apps/config` for dialling a pad in: generated music at any BPM,
 generated patterns, judgements, timing statistics, footswitch and re-press
 diagnosis, suggested config values and A/B comparisons.
@@ -134,6 +134,11 @@ happens only after a run.
   with any arrow. Brackets are mixed with a few single steps, because a foot
   never takes a panel the other is on. **No pattern may force a double step or a
   spin** outside jacks (tested).
+- **Gallops** (the user, 2026-12-16): as well as the spacing, the gap between
+  the two steps is chosen (12th, 16th, 24th, 32nd, 48th, 64th), and whether the
+  extra step comes after the beat, leads into it, or alternates. **Swing**
+  (16th gaps only): the extra step can also be moved a 64th early or late
+  (3/64 or 5/64 in place of 4/64). Spacing goes down to half a beat.
 - **Judging** runs on the engine's thread, 100 ms behind the present, so a late
   report never finds its note given up on. After DeadSync: the nearest note on
   the panel, its windows, hold life (321.5 ms), mines (71.5 ms, or a foot left

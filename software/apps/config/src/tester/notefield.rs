@@ -54,6 +54,10 @@ fn quantization(row: u32) -> Color32 {
         Color32::from_rgb(235, 200, 40)
     } else if r.is_multiple_of(8) {
         Color32::from_rgb(235, 100, 180)
+    } else if r.is_multiple_of(6) {
+        Color32::from_rgb(240, 140, 30)
+    } else if r.is_multiple_of(4) {
+        Color32::from_rgb(50, 200, 210)
     } else {
         Color32::from_rgb(60, 190, 90)
     }
