@@ -252,6 +252,17 @@ firmware with USB protocol 6 (the SDK refuses older masters).
   round trip is in them. Not yet measured: the Mac (IOKit reports, which
   showed up to 11 ms delivery delay and ±1.1 ms outliers), two feet landing
   together, a game's real load.
+- **Measured 2026-12-17 at 1 kHz** (`JOY_1KHZ=1` bench build, protocol 7, same
+  dancebox; five runs of 165–185 steps, 2 judged by the reports and 3 by the
+  pad): report after the step median 0.55–0.64 ms, p95 1.0–1.5, max 1.65–2.18,
+  **sd 0.31–0.38 ms** (a uniform 1 ms of polling phase has an sd of 0.29 ms).
+  Clock match: scatter 19–39 µs, drift +5 to +6.6 ppm, best round trip
+  0.35–0.38 ms, none lost. Vendor packet delay unchanged (sd 0.26–0.29 ms).
+  **So at 1 kHz the pad's stamps remove about 0.3 ms of jitter at a cost of
+  about 0.03 ms**, roughly ten to one, where at 8 kHz it was a wash. The
+  player's own spread (about 12 ms) still dominates a run's timing; what the
+  stamps change is the measurement and the order of near-simultaneous steps.
+  Still untested: the Mac, and a game's real load.
 - **Bench check:** `tools/pad_cmd.py edges` prints the raw edges with the gap
   to the one before, for the spacing of two feet.
 

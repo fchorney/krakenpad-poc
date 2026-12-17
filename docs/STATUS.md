@@ -221,6 +221,28 @@ DeadSync integration (the user, 2026-10-23): `docs/TIMESTAMPED_INPUT.md`.
 
 ## Next steps (firmware/software)
 
+- **Left to do on the config app, as of 2026-12-17** (the list to pick up
+  from; the entries below have the detail):
+  1. **Pad clock, finish the test:** run the same comparison on the **Mac**
+     (the master has to be moved there; IOKit reports showed up to 11 ms
+     delivery delay); find why **1–5 report changes per run have no pad
+     edge**; two feet landing together (`pad_cmd.py edges`). Then decide
+     whether the SDK should run the clock sync for other programs.
+  2. **DeadSync integration** with the SDK (the next big project): the only way
+     to see contention in a real game and to use the stamps there. Includes the
+     C interface.
+  3. **Second pad:** flash master #3 and its panels (the current app blocks on
+     it, the biggest blocker); any other master needs protocol 7.
+  4. **Verify the firmware file dialog** on the dancebox with a real `.bin` or
+     `.hex`; run the **master-update recovery path** on hardware.
+  5. **Firmware-release fetching** (needs a manifest design), **panel bootloader
+     updates from the app**, the **sensor-mismatch warning**.
+  6. **Record what was tried on the dancebox** and any calibration figures
+     (not written down yet).
+  7. **More suggestion rules** (an arrow often missed or late → more
+     sensitive; debounce), pattern improvements, doubles, the editor app,
+     resizing the window.
+
 - **Config app, Tester page: planned 2026-12-16; phase 1, the timing core,
   built 2026-12-16** (`docs/TESTER.md`):
   a small dance game for dialling a pad in. **DECIDED: audio and timing as good
@@ -287,7 +309,7 @@ DeadSync integration (the user, 2026-10-23): `docs/TIMESTAMPED_INPUT.md`.
   data line; the correction and patterns; presses with the underglow running.
   **The user, 2026-12-16: lights can be recorded as correct** (which of these
   were looked at one by one isn't recorded).
-- **Timestamped press edges, built 2026-12-17, flashed to master #2 and tried the same day: on Linux at 8 kHz the report is already within ~45 µs sd of the pad stamp, so little to gain there; Mac untested** (numbers in `docs/TESTER.md` → "Pad clock")
+- **Timestamped press edges, built 2026-12-17, flashed to master #2 and tried the same day (USB protocol 7, back on the normal 8 kHz build): on Linux at 8 kHz the report is already within ~45 µs sd of the pad stamp, so little to gain; at 1 kHz (`JOY_1KHZ=1` bench build) the stamps remove ~0.3 ms of jitter for ~0.03 ms of clock-match scatter. Mac untested** (numbers in `docs/TESTER.md` → "Pad clock")
   (USB protocol 6; `docs/TIMESTAMPED_INPUT.md`, `docs/TESTER.md` → "Pad clock").
   Master stamps each press and release in the INT ISR and streams them
   (command `0x18`, stream `0xC3`); the SDK has `Pad::watch_edges`; the Tester
