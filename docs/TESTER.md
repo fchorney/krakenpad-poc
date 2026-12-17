@@ -228,7 +228,10 @@ afterwards).
   time error sd 10.6 µs, p99 20.4 µs; rate +11.3 ppm; no skips, jumps or lost
   times. **Tried by the user the same day:** what they tried seemed to work
   (which parts, and any calibration figures, aren't recorded).
-- Run from the dancebox's console: `cage -- <path>/krakenpad-config`.
+- **On the dancebox, at its console: `kp-config`** (pulls, builds, runs under
+  `cage`; `--no-pull`, `--no-build`, `--build-only` for SSH, `-- --sim` for
+  simulated pads). It is `bin/kp-config` in the `dancegame-computer` repo, next
+  to `ds` and `ds-dev`, linked into `~/.local/bin`.
 
 ## What the first real runs show (measured 2026-12-16)
 
