@@ -78,6 +78,20 @@ DeadSync integration (the user, 2026-10-23): `docs/TIMESTAMPED_INPUT.md`.
   shared on macOS. ~~**Still to test: that a real duplicate ID still warns.**~~
   Two programs *driving* the pad at once can mix up responses (one command at
   a time, matched by transaction ID); watching alongside a game is fine.
+- **Cabinet play 2026-12-17** (~2 h, mostly the stock pad; on this pad some
+  footswitch-heavy songs and a little five-arrow play, with the saved config,
+  re-press on, 4 ms pulse): 2,531 presses, 1 of 7.56 M polls unanswered,
+  0 CRC, every config still matching. 17 re-presses had a 3.5–4.5 ms gap (13 on
+  C), so the re-press appears to fire. The user: it
+  felt good, and some footswitches maybe better with the re-press, but hard to
+  tell (tired, form off). Nothing significant drawn from this session.
+- **SDK master update from Linux can leave the master in its bootloader**
+  (seen once, 2026-12-17, dancebox): every block was written, the Teensy stayed
+  in HalfKay and the updater reported `NotBack`. Sending the start packet
+  (address `0xFFFFFF`) again by hand booted it, config and lights intact.
+  Likely cause, not confirmed: `write()` in `software/sdk/src/master_update.rs`
+  sends that packet once and ignores the error, so a busy bootloader misses it.
+  Not fixed.
 - **The duplicate-ID warning cannot see a real duplicate on this bus**
   (tested 2026-10-22, UL set to ID 1). The two boards didn't collide: UL's
   replies got through intact (2 CRC errors in 2+ min) and U's vanished, so
