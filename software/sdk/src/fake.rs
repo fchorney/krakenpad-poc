@@ -165,6 +165,7 @@ impl FakeMaster {
         } else {
             [1, 0xFF]
         });
+        r.extend(if self.high_speed { 125u16 } else { 1000 }.to_le_bytes());
         r
     }
 

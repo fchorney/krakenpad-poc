@@ -363,6 +363,11 @@ colour R, G, B, and its strips' byte order (0 RGB, 1 RBG, 2 GRB, 3 GBR, 4 BRG,
 5 BGR). Defaults: no correction, underglow off, BRG. Reset config resets these
 too.
 
+**Protocol 7 (2026-12-17)** added the joystick poll interval to device info, so a
+config app shows the real rate instead of assuming one. `JOY_1KHZ=1
+firmware/master/build.sh` makes a High Speed bench build polled at 1 kHz
+(`bInterval` 4); it is not for play.
+
 **Protocol 6 (2026-12-17)** added the timestamped press edge stream (`0x18`
 and stream `0xC3`, below); device info flag bit 4 is "edge stream on".
 
@@ -379,7 +384,7 @@ build tag u32, config format
 version u8 (highest it speaks), player ID u8 (DIP), flags u8 (bit0 config was
 reset at boot, bit1 stream on, bit2 passthrough active), panel presence u16
 (bit n = panel n answering), termination check u8 (0 OK, 1 none, 2 several,
-3 wrong panel) + the terminated panel's ID u8. 21 bytes. (Protocol 1 had one
+3 wrong panel) + the terminated panel's ID u8, then (protocol 7) the **joystick poll interval in µs** u16: 125 at High Speed (8 kHz), 1000 at Full Speed or in a `JOY_1KHZ=1` bench build. 23 bytes. (Protocol 1 had one
 packet size u8 at byte 2 and no speed: 17 bytes.) A host must check byte 1
 before reading the rest: another version may lay it out differently.
 

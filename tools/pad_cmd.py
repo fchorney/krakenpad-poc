@@ -75,7 +75,7 @@ PRODUCT = "KrakenPad"
 VENDOR_PAGE, VENDOR_USAGE = 0xFF00, 0x0001
 PANEL_NAME = ["UL", "U", "UR", "L", "C", "R", "DL", "D", "DR"]
 
-PROTOCOL = 6                   # 6: timestamped press edges (2026-12-17); 5: light settings, underglow
+PROTOCOL = 7                   # 7: joystick interval in device info (2026-12-17); 6: timestamped press edges (2026-12-17); 5: light settings, underglow
 HEADER = 5
 IN_PACKET = 64                 # master -> host, both speeds
 SPEED = {0: "Full Speed (12 Mbit/s)", 1: "High Speed (480 Mbit/s)"}
@@ -382,6 +382,7 @@ def cmd_info(pad, a):
     print("panels answering:", " ".join(PANEL_NAME[p] for p in range(9) if present >> p & 1) or "none")
     term = TERMINATION.get(m[19], m[19])
     print(f"termination: {term}" + (f" (panel {m[20]})" if m[20] != 0xFF else ""))
+    print(f"joystick polled every {u16(m, 21)} us")
 
 
 def cmd_config(pad, a):

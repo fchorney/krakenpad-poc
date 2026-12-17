@@ -22,8 +22,9 @@ pub(crate) const USAGE: u16 = 0x0001;
 /// (2026-10-21): a two-byte payload length, and OUT packets sized by the
 /// negotiated USB speed. Version 3 (2026-10-22): each panel's tares in the
 /// FSR stream. Version 4 (2026-12-16): apply config and save config. Version 6
-/// (2026-12-17): timestamped press edges.
-pub(crate) const PROTOCOL_VERSION: u8 = 6;
+/// (2026-12-17): timestamped press edges. Version 7 (2026-12-17): device info
+/// carries the joystick poll interval.
+pub(crate) const PROTOCOL_VERSION: u8 = 7;
 /// Packets from the master: 64 bytes at both speeds.
 pub(crate) const IN_PACKET: usize = 64;
 /// Packets to the master are 1024 bytes at High Speed and 64 at Full Speed.

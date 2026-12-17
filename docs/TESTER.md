@@ -214,7 +214,9 @@ afterwards).
 
 ## Pad clock (built 2026-12-17, to test `TIMESTAMPED_INPUT.md`)
 
-Built and unit-tested; **not yet flashed or tried on the pad**. Needs master
+Built and unit-tested; **flashed to master #2 and tried 2026-12-17** (dancebox,
+five runs of about 170 steps, 2 judged by the reports, 3 by the pad; results
+below). Needs master
 firmware with USB protocol 6 (the SDK refuses older masters).
 
 - **Settings** (Play, "Step times"): *Compare with the pad's clock* (on by
@@ -236,6 +238,20 @@ firmware with USB protocol 6 (the SDK refuses older masters).
 - **Files:** `pad-times.csv` per run (the pad's time on the song's clock, panel,
   event, report and packet delay), `step_clock` in `session.yaml`, and a
   `pad_clock` block with the figures.
+- **Measured 2026-12-17 (dancebox, Linux evdev, master #2 at High Speed, 8 kHz
+  joystick):** report after the step: median 0.10–0.14 ms, p95 0.17–0.21,
+  max 0.21–0.24, **sd 41–45 µs**. Vendor packet after the step: median
+  0.24–0.31 ms, p95 0.87–1.0, max 1.05–1.17, sd 0.24–0.29 ms. Clock match:
+  best round trip 0.31–0.40 ms, **scatter 17–26 µs**, drift +2 to +8 ppm.
+  No edges lost or noticed late. 1–5 report changes per run had no pad edge
+  (cause not yet looked at). **Reading:** the report's own jitter here is
+  already about one 125 µs microframe of polling phase (sd of a uniform 125 µs
+  is 36 µs), so pad stamps can remove at most that, and add ~20 µs of
+  clock-match scatter: little or no gain on Linux at 8 kHz. The medians are
+  not absolute delays: a clock-match offset error of up to half the probe
+  round trip is in them. Not yet measured: the Mac (IOKit reports, which
+  showed up to 11 ms delivery delay and ±1.1 ms outliers), two feet landing
+  together, a game's real load.
 - **Bench check:** `tools/pad_cmd.py edges` prints the raw edges with the gap
   to the one before, for the spacing of two feet.
 

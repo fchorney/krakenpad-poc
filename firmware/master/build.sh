@@ -6,6 +6,10 @@
 #                                             `arduino-cli board list` if omitted)
 #   FULL_SPEED=1 firmware/master/build.sh ...  bench build that forces USB Full
 #                                             Speed, to test the 64-byte fallback
+#   JOY_1KHZ=1 firmware/master/build.sh ...    bench build whose joystick polls at
+#                                             1 kHz at High Speed (bInterval 4, not
+#                                             1 = 8 kHz), to time a host at the
+#                                             rate most hosts use. Not for play.
 #
 # Teensyduino has no hook for a custom HID descriptor, so this copies the
 # installed Teensy 4 core into build/, applies core-patch/, and compiles against
@@ -39,6 +43,11 @@ rm -rf "$out/core"
 mkdir -p "$out"
 cp -R "$core" "$out/core"
 patch -s -p1 -d "$out/core" < "$patch_file"
+if [ -n "${JOY_1KHZ:-}" ]; then
+    # The first JOYSTICK_INTERVAL in usb_desc.c is the High Speed descriptor's;
+    # the Full Speed one (1 ms already) comes later and stays.
+    perl -0pi -e 's/JOYSTICK_INTERVAL,(\s+\/\/ bInterval)/4,$1/' "$out/core/usb_desc.c"
+fi
 
 defs=$(arduino-cli compile --fqbn "$fqbn" --show-properties "$here" | sed -n 's/^build\.flags\.defs=//p')
 if [ -z "$defs" ]; then
@@ -49,7 +58,7 @@ fi
 arduino-cli compile --fqbn "$fqbn" --build-path "$out/sketch" \
     --build-property "build.core.path=$out/core" \
     --build-property "build.usbtype=USB_KRAKENPAD" \
-    --build-property "build.flags.defs=$defs -I$shared${FULL_SPEED:+ -DKRAKENPAD_FORCE_FULL_SPEED}" \
+    --build-property "build.flags.defs=$defs -I$shared${FULL_SPEED:+ -DKRAKENPAD_FORCE_FULL_SPEED}${JOY_1KHZ:+ -DKRAKENPAD_JOY_HS_US=1000}" \
     --build-property "recipe.hooks.sketch.prebuild.1.pattern=true" \
     "$here"
 

@@ -287,15 +287,15 @@ DeadSync integration (the user, 2026-10-23): `docs/TIMESTAMPED_INPUT.md`.
   data line; the correction and patterns; presses with the underglow running.
   **The user, 2026-12-16: lights can be recorded as correct** (which of these
   were looked at one by one isn't recorded).
-- **Timestamped press edges, built 2026-12-17, not yet flashed or tried**
+- **Timestamped press edges, built 2026-12-17, flashed to master #2 and tried the same day: on Linux at 8 kHz the report is already within ~45 µs sd of the pad stamp, so little to gain there; Mac untested** (numbers in `docs/TESTER.md` → "Pad clock")
   (USB protocol 6; `docs/TIMESTAMPED_INPUT.md`, `docs/TESTER.md` → "Pad clock").
   Master stamps each press and release in the INT ISR and streams them
   (command `0x18`, stream `0xC3`); the SDK has `Pad::watch_edges`; the Tester
   matches the clocks with probes, shows the pad's stamps against the reports'
-  and can judge by either. `pad_cmd.py edges` prints them raw. **Next: flash
-  master #2** (`firmware/master/build.sh upload`; any other master must be
-  flashed too, since the SDK now needs protocol 6), check `pad_cmd.py edges`,
-  then play runs with the comparison on.
+  and can judge by either. `pad_cmd.py edges` prints them raw. **Next: the same
+  comparison on the Mac, and find why 1–5 report changes per run have no
+  pad edge.** Any other master must be flashed too, since the SDK now needs
+  protocol 6.
 - **Tester on Linux, built 2026-12-16** (ALSA output, evdev input;
   `docs/TESTER.md` → "Linux"). On the dancebox it builds, tests pass, the audio
   clock holds (10.6 µs sd, no skips) and the pad is found. **The user tried it

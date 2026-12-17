@@ -49,6 +49,19 @@ pub fn show(ui: &mut egui::Ui, pads: &[Pad], shared: &Shared) {
     });
 }
 
+/// A poll interval as the rate a person says it in.
+fn rate(interval_us: u16) -> String {
+    if interval_us == 0 {
+        return "an unknown rate".to_owned();
+    }
+    let hz = 1_000_000.0 / f64::from(interval_us);
+    if hz >= 1000.0 {
+        format!("{:.0} kHz", hz / 1000.0)
+    } else {
+        format!("{hz:.0} Hz")
+    }
+}
+
 fn card(
     ui: &mut egui::Ui,
     s: &PadSnapshot,
@@ -90,7 +103,10 @@ fn card_body(
     ));
     match i.usb_speed {
         UsbSpeed::High => {
-            ui.label("USB High Speed · joystick at 8 kHz");
+            ui.label(format!(
+                "USB High Speed · joystick at {}",
+                rate(i.joystick_interval_us)
+            ));
         }
         UsbSpeed::Full => {
             ui.label("USB Full Speed · joystick at 1 kHz");

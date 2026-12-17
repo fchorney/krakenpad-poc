@@ -1763,8 +1763,11 @@ void passthroughService() {
 // 2: u16 length, OUT size by speed (2026-10-21); 3: tares in the FSR stream
 // (2026-10-22); 4: apply config and save config (2026-12-16); 5: light
 // settings and underglow frames (2026-12-16); 6: timestamped press edges
-// (2026-12-17).
-constexpr uint8_t  VND_PROTOCOL = 6;
+// (2026-12-17); 7: device info carries the joystick poll interval (2026-12-17).
+constexpr uint8_t  VND_PROTOCOL = 7;
+#ifndef KRAKENPAD_JOY_HS_US
+#define KRAKENPAD_JOY_HS_US 125   // JOYSTICK_INTERVAL 1 at High Speed; build.sh JOY_1KHZ=1 sets 1000
+#endif
 constexpr uint8_t  VND_HEADER = 5;
 constexpr uint16_t VND_PACKET = RAWHID_TX_SIZE;     // IN: 64
 constexpr uint16_t VND_PAYLOAD = VND_PACKET - VND_HEADER;   // 59
@@ -2047,7 +2050,10 @@ void vndCommand(uint8_t txn, const uint8_t *m, uint16_t len) {
               (vnd_stream_edges ? 0x10 : 0);
       kp_put_u16(r + 17, present);
       r[19] = terminationCode(got, term, &r[20]);
-      vndRespond(txn, r, 21);
+      // The joystick endpoint's bInterval as built: 125 us at High Speed unless
+      // a JOY_1KHZ bench build; Full Speed is always 1 ms.
+      kp_put_u16(r + 21, usb_high_speed ? KRAKENPAD_JOY_HS_US : 1000);
+      vndRespond(txn, r, 23);
       break;
     }
     case CMD_GET_CONFIG:
