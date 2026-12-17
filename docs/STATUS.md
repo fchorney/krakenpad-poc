@@ -229,8 +229,19 @@ DeadSync integration (the user, 2026-10-23): `docs/TIMESTAMPED_INPUT.md`.
      edge**; two feet landing together (`pad_cmd.py edges`). Then decide
      whether the SDK should run the clock sync for other programs.
   2. **DeadSync integration** with the SDK (the next big project): the only way
-     to see contention in a real game and to use the stamps there. Includes the
-     C interface.
+     to see contention in a real game and to use the stamps there. **Planned
+     2026-12-17. Steps 1 and 2 built the same day, unit-tested only, not yet
+     run on a pad:** the SDK (pluggable transport, `watch_input_with`, the
+     clock sync moved out of the Tester, MIT) and `deadsync-krakenpad` plus the
+     shell wiring in `../deadsync` on `fc/krakenpad` (**uncommitted**: a
+     `KrakenPadInput` / `KrakenPadTimestamps` ini, default mapping, labels
+     "Kraken P1 UL"). DeadSync's architecture tests pass (275). A release build
+     of it is in `~/src/kp-test/` on the dancebox (its own copy, the play
+     checkout is untouched). **Played in DeadSync on the dancebox 2026-12-17 (report and pad modes both fine; pad mode 2851 changes, 0 without a pad stamp).** **NEXT: the same with the debounce at 0, the Mac, a look at judging offsets;** (older checklist (checklist in
+     `docs/HOST_SOFTWARE.md` → "DeadSync integration"; the user has to be at
+     the pad). Plan and decisions there; both machines are on `rustc` 1.100.1
+     (DeadSync needs 1.100). **SDK licence: MIT** (DECIDED 2026-12-17).
+     Includes the C interface only if ITGmania wants it later.
   3. **Second pad:** flash master #3 and its panels (the current app blocks on
      it, the biggest blocker); any other master needs protocol 7.
   4. **Verify the firmware file dialog** on the dancebox with a real `.bin` or

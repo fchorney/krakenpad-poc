@@ -11,9 +11,12 @@ use crate::events::{Event, EventQueue, RejectReason};
 use crate::master_update::MasterSlot;
 use crate::pad::{Pad, PadShared};
 use crate::protocol::PROTOCOL_VERSION;
-use crate::transport::{HidOpener, Opener};
+#[cfg(feature = "hidapi")]
+use crate::transport::HidOpener;
+use crate::transport::Opener;
 
 /// How often the context looks for pads plugged in since.
+#[cfg_attr(not(any(feature = "hidapi", test, feature = "sim")), allow(dead_code))]
 pub(crate) const SCAN_INTERVAL: Duration = Duration::from_secs(1);
 /// Player IDs 0–3 are P1–P4; 4–7 are reserved.
 const MAX_PLAYERS: u8 = 4;
@@ -23,7 +26,7 @@ pub(crate) struct Shared {
     pads: Mutex<Vec<Arc<PadShared>>>,
     pub(crate) events: Arc<EventQueue>,
     /// Locked for each scan or open, never across a wait.
-    pub(crate) opener: Mutex<Box<dyn Opener>>,
+    pub(crate) opener: Arc<Mutex<Box<dyn Opener>>>,
     pub(crate) master: MasterSlot,
     /// Teensys in their bootloader, as of the last scan.
     pub(crate) bootloaders: AtomicUsize,
@@ -61,15 +64,20 @@ pub struct Context {
 }
 
 impl Context {
+    /// A context over the SDK's own hidapi transport.
+    #[cfg(feature = "hidapi")]
     pub fn new() -> Result<Self> {
         Self::with_opener(Box::new(HidOpener::new()?), SCAN_INTERVAL)
     }
 
-    pub(crate) fn with_opener(opener: Box<dyn Opener>, interval: Duration) -> Result<Self> {
+    /// A context over a transport of the program's own, for programs that
+    /// have a HID layer already (see [`crate::transport`]). `interval` is how
+    /// often it looks for pads plugged in since.
+    pub fn with_opener(opener: Box<dyn Opener>, interval: Duration) -> Result<Self> {
         let shared = Arc::new(Shared {
             pads: Mutex::new(Vec::new()),
             events: Arc::new(EventQueue::new()),
-            opener: Mutex::new(opener),
+            opener: Arc::new(Mutex::new(opener)),
             master: MasterSlot::default(),
             bootloaders: AtomicUsize::new(0),
             stop: Mutex::new(false),
@@ -195,7 +203,13 @@ fn connect(shared: &Shared, path: &str) -> bool {
     let Ok((reader, writer)) = opened else {
         return true;
     };
-    let Ok(pad) = PadShared::start(path, reader, writer, shared.events.clone()) else {
+    let Ok(pad) = PadShared::start(
+        path,
+        reader,
+        writer,
+        shared.events.clone(),
+        shared.opener.clone(),
+    ) else {
         return true;
     };
     if let Some(serial) = shared.opener.lock().unwrap().serial(path) {
@@ -250,6 +264,7 @@ mod tests {
     use crate::config::{ChannelConfig, PadConfig};
     use crate::error::DeviceError;
     use crate::fake::{FakeBus, FakeMaster};
+    use crate::input::Timestamps;
     use crate::master_update::{MasterImage, MasterUpdateStatus};
     use crate::messages::{ConfigState, LedFrame, LedMode};
     use crate::update::{PanelImage, PanelUpdate, UpdateError, UpdateOptions, UpdateStatus};
@@ -987,5 +1002,69 @@ mod tests {
         );
         assert_eq!(ctx.master_update_status(), None);
         bus.with("a", |m| assert!(!m.in_bootloader, "not restarted"));
+    }
+
+    fn host_ns() -> u64 {
+        use std::sync::LazyLock;
+        static EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
+        EPOCH.elapsed().as_nanos() as u64 + 1_000_000_000
+    }
+
+    /// The joystick report's changes, with the master's edge stamping them in
+    /// Pad mode and not in Report mode, and one change with no edge.
+    #[test]
+    fn watch_input_stamps_changes_by_the_pad_when_it_can() {
+        let bus = FakeBus::new();
+        bus.plug("a", FakeMaster::default());
+        let ctx = context(&bus);
+        until(&ctx, |e| matches!(e, Event::PadConnected { .. }));
+        let pad = ctx.pads().remove(0);
+
+        // Report mode: the report's own time, and no edge stream.
+        let (w, rx) = pad.watch_input(host_ns, Timestamps::Report).unwrap();
+        assert!(!bus.with("a", |m| m.edges_on));
+        // The first report is the starting state (a heartbeat, on the real
+        // master), never a change.
+        bus.with("a", |m| {
+            m.joystick.push_back([1, 0, 0, 0]);
+            m.joystick_change(3, true);
+        });
+        let c = rx.recv_timeout(WAIT).unwrap();
+        assert_eq!((c.panel, c.down, c.pad_stamped), (3, true, false));
+        drop(w);
+
+        // Pad mode.
+        bus.with("a", |m| {
+            m.joystick.clear();
+            m.joy_mask = 0;
+        });
+        let (w, rx) = pad.watch_input(host_ns, Timestamps::Pad).unwrap();
+        assert!(bus.with("a", |m| m.edges_on));
+        // The first report is the starting state, never a change.
+        bus.with("a", |m| m.joystick.push_back([1, 0, 0, 0]));
+        let deadline = Instant::now() + WAIT;
+        while w.sync_quality().bursts == 0 {
+            assert!(Instant::now() < deadline, "no clock match");
+            thread::sleep(Duration::from_millis(1));
+        }
+        // The probe's reply carried clock_us 10_000 (+6 at its midpoint), so
+        // an edge stamped 10_006 is the host time of that probe: a moment ago.
+        let before = host_ns();
+        bus.with("a", |m| {
+            m.clock_us = 10_006;
+            m.edge(5, true);
+            m.joystick_change(5, true);
+        });
+        let c = rx.recv_timeout(WAIT).unwrap();
+        assert_eq!((c.panel, c.down, c.pad_stamped), (5, true, true));
+        assert!(c.at < before, "stamped by the pad, in the past");
+        // A release with no edge goes out with the report's time, after the
+        // wait.
+        let t = host_ns();
+        bus.with("a", |m| m.joystick_change(5, false));
+        let c = rx.recv_timeout(WAIT).unwrap();
+        assert_eq!((c.panel, c.down, c.pad_stamped), (5, false, false));
+        assert!(c.at >= t);
+        assert_eq!(w.unmatched(), (1, 2));
     }
 }

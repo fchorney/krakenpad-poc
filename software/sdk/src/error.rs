@@ -101,6 +101,7 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+#[cfg(feature = "hidapi")]
 impl From<hidapi::HidError> for Error {
     fn from(e: hidapi::HidError) -> Self {
         Error::Hid(e.to_string())

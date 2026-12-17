@@ -37,6 +37,7 @@
 
 #![forbid(unsafe_code)]
 
+mod clocksync;
 mod config;
 mod context;
 mod error;
@@ -44,6 +45,7 @@ mod events;
 #[cfg(any(test, feature = "sim"))]
 mod fake;
 mod groups;
+mod input;
 mod lights;
 mod master_update;
 mod messages;
@@ -51,9 +53,10 @@ mod pad;
 mod protocol;
 #[cfg(feature = "sim")]
 pub mod sim;
-mod transport;
+pub mod transport;
 mod update;
 
+pub use clocksync::{ClockMap, EdgeWatch, HostEdge, SyncQuality};
 pub use config::{
     ADC_MAX, CAL_MAX, CONFIG_VERSION, ChannelConfig, DEFAULT_PRESS, DEFAULT_RELEASE,
     DEFAULT_REPRESS, NUM_CHANNELS, NUM_PANELS, PadConfig, PadSettings, PanelConfig,
@@ -62,6 +65,7 @@ pub use context::Context;
 pub use error::{DeviceError, Error, Result};
 pub use events::{Event, RejectReason};
 pub use groups::{GROUP_NAME_LEN, MAX_GROUPS, SensorGroup};
+pub use input::{InputChange, InputWatch, Timestamps};
 pub use lights::{
     ByteOrder, Correction, GAMMA_MAX, GAMMA_MIN, Lights, SATURATION_MAX, UNDERGLOW_GROUPS,
 };

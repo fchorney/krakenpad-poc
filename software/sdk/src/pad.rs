@@ -25,7 +25,7 @@ use crate::protocol::{
     self, Feed, IN_PACKET, KIND_CMD, KIND_EVENT, KIND_RESP, KIND_STREAM, Message, RESP_ERROR,
     Reassembler, STREAM_EDGES, STREAM_FSR, cmd, evt, u32_at,
 };
-use crate::transport::Link;
+use crate::transport::{Link, Opener};
 use crate::update::{BusFrame, UpdateSlot};
 
 const TIMEOUT: Duration = Duration::from_secs(1);
@@ -192,6 +192,8 @@ pub(crate) struct PadShared {
     ready_cv: Condvar,
     state: Mutex<PadState>,
     pub(crate) events: Arc<EventQueue>,
+    /// The transport, for opening the joystick interface later.
+    pub(crate) opener: Arc<Mutex<Box<dyn Opener>>>,
     reader: Mutex<Option<JoinHandle<()>>>,
     stats: Counters,
     queued: Mutex<QueuedConfig>,
@@ -214,6 +216,7 @@ impl PadShared {
         reader: Box<dyn Link>,
         writer: Box<dyn Link>,
         events: Arc<EventQueue>,
+        opener: Arc<Mutex<Box<dyn Opener>>>,
     ) -> Result<Arc<Self>> {
         // Start transaction IDs somewhere unpredictable, so a straggler from
         // an earlier program's session can't pass for this one's response.
@@ -232,6 +235,7 @@ impl PadShared {
             ready_cv: Condvar::new(),
             state: Mutex::new(PadState::default()),
             events,
+            opener,
             reader: Mutex::new(None),
             stats: Counters::default(),
             queued: Mutex::new(QueuedConfig::default()),

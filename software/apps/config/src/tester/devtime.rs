@@ -6,26 +6,16 @@
 //! beside the time the report reached the program, so a run can be judged by
 //! either and the two compared.
 
-use std::collections::VecDeque;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::mpsc::{Receiver, channel};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
 
-use krakenpad::{ClockProbe, Pad};
+use krakenpad::Pad;
 use serde::Serialize;
 
 use super::clock;
 
-/// Probes in a burst; the one with the shortest round trip is kept.
-const BURST: usize = 4;
-/// Between bursts.
-const EVERY: Duration = Duration::from_secs(2);
-/// Bursts the fit looks back over.
-const KEPT: usize = 60;
-/// A slope further than this from 1 µs per µs is a bad fit, not a drift.
-const MAX_DRIFT: f64 = 500e-6;
+pub use krakenpad::SyncQuality;
 
 /// One press or release, on the host clock.
 #[derive(Clone, Debug)]
@@ -42,102 +32,13 @@ pub struct DeviceEdge {
     pub resync: bool,
 }
 
-/// How well the two clocks were matched.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
-pub struct SyncQuality {
-    pub bursts: usize,
-    /// The shortest probe round trip seen, µs.
-    pub best_round_trip_us: f64,
-    /// How far the kept probes lie from the fitted line, one standard
-    /// deviation, µs. Probes that hit a busy moment make this larger, and say
-    /// nothing against the edges themselves.
-    pub residual_us: f64,
-    /// The master's clock against the host's, parts per million.
-    pub drift_ppm: f64,
-}
-
-/// Master µs to host ns: a line through the best probe of each burst.
-#[derive(Default)]
-pub struct ClockMap {
-    /// (master µs unwrapped from the first probe, host ns, round trip µs).
-    points: VecDeque<(f64, f64, f64)>,
-    /// The latest probe's raw clock, which edges are measured from.
-    last_raw: u32,
-    last_x: f64,
-    /// Line through the points: host ns = `y0 + slope * (x - x0)`.
-    fit: Option<(f64, f64, f64)>,
-    quality: SyncQuality,
-}
-
-impl ClockMap {
-    /// A probe's master time, taken midway between its read and its reply,
-    /// against the host's midway between its send and its answer.
-    pub fn add(&mut self, probe: &ClockProbe, host_mid_ns: u64) {
-        let span = probe.master_send_us.wrapping_sub(probe.master_receive_us) as i32;
-        let raw = probe.master_receive_us.wrapping_add((span / 2) as u32);
-        let x = match self.points.back() {
-            None => 0.0,
-            Some(_) => self.last_x + f64::from(raw.wrapping_sub(self.last_raw) as i32),
-        };
-        self.last_raw = raw;
-        self.last_x = x;
-        self.points
-            .push_back((x, host_mid_ns as f64, probe.round_trip.as_secs_f64() * 1e6));
-        while self.points.len() > KEPT {
-            self.points.pop_front();
-        }
-        self.refit();
-    }
-
-    fn refit(&mut self) {
-        let n = self.points.len() as f64;
-        let x0 = self.points.iter().map(|p| p.0).sum::<f64>() / n;
-        let y0 = self.points.iter().map(|p| p.1).sum::<f64>() / n;
-        let sxx: f64 = self.points.iter().map(|p| (p.0 - x0).powi(2)).sum();
-        let sxy: f64 = self.points.iter().map(|p| (p.0 - x0) * (p.1 - y0)).sum();
-        // Ns per µs. With too little spread to tell a slope, or a silly one,
-        // the clocks are taken to run alike.
-        let mut slope = if sxx > 1e10 { sxy / sxx } else { 1000.0 };
-        if (slope / 1000.0 - 1.0).abs() > MAX_DRIFT {
-            slope = 1000.0;
-        }
-        self.fit = Some((x0, y0, slope));
-        let resid = (self
-            .points
-            .iter()
-            .map(|p| (p.1 - (y0 + slope * (p.0 - x0))).powi(2))
-            .sum::<f64>()
-            / n)
-            .sqrt();
-        self.quality = SyncQuality {
-            bursts: self.points.len(),
-            best_round_trip_us: self.points.iter().map(|p| p.2).fold(f64::MAX, f64::min),
-            residual_us: resid / 1e3,
-            drift_ppm: (slope / 1000.0 - 1.0) * 1e6,
-        };
-    }
-
-    /// Host ns of a master time. None before the first probe.
-    pub fn host_ns(&self, master_us: u32) -> Option<u64> {
-        let (x0, y0, slope) = self.fit?;
-        let x = self.last_x + f64::from(master_us.wrapping_sub(self.last_raw) as i32);
-        Some((y0 + slope * (x - x0)).max(0.0) as u64)
-    }
-
-    pub fn quality(&self) -> SyncQuality {
-        self.quality
-    }
-}
-
-/// Edges from some pads, on the host clock, while it lives.
+/// Edges from some pads, on the host clock, while it lives. The SDK matches
+/// the clocks (`krakenpad::Pad::watch_host_edges`); this tags each edge with
+/// its pad.
 pub struct Watcher {
     pub edges: Receiver<DeviceEdge>,
-    stop: Arc<AtomicBool>,
-    threads: Vec<JoinHandle<()>>,
-    quality: Arc<std::sync::Mutex<Vec<SyncQuality>>>,
-    /// Edges the master dropped because its ring was full.
-    lost: Arc<AtomicU64>,
-    pads: Vec<Pad>,
+    watches: Vec<krakenpad::EdgeWatch>,
+    _forwarders: Vec<JoinHandle<()>>,
 }
 
 impl Watcher {
@@ -145,129 +46,50 @@ impl Watcher {
     /// firmware), saying which.
     pub fn start(pads: &[Pad]) -> Result<Self, String> {
         let (tx, edges) = channel();
-        let stop = Arc::new(AtomicBool::new(false));
-        let quality = Arc::new(std::sync::Mutex::new(vec![
-            SyncQuality::default();
-            pads.len()
-        ]));
-        let lost = Arc::new(AtomicU64::new(0));
-        let mut threads = Vec::new();
-        for (i, pad) in pads.iter().enumerate() {
-            let batches = pad
-                .watch_edges(clock::now)
+        let mut watches = Vec::new();
+        let mut forwarders = Vec::new();
+        for pad in pads {
+            let (watch, rx) = pad
+                .watch_host_edges(clock::now)
                 .map_err(|e| format!("pad {}: {e}", pad.player() + 1))?;
             let serial: Arc<str> = pad.usb_serial().unwrap_or("").into();
-            let (pad, tx, stop, quality, lost) = (
-                pad.clone(),
-                tx.clone(),
-                Arc::clone(&stop),
-                Arc::clone(&quality),
-                Arc::clone(&lost),
-            );
-            threads.push(thread::spawn(move || {
-                watch(&pad, &serial, &batches, &tx, &stop, &lost, |q| {
-                    quality.lock().unwrap()[i] = q;
-                });
+            let tx = tx.clone();
+            forwarders.push(thread::spawn(move || {
+                // Ends when the watch is dropped and its sender with it.
+                for e in rx {
+                    let sent = tx.send(DeviceEdge {
+                        serial: Arc::clone(&serial),
+                        at: e.at,
+                        received: e.received,
+                        panel: e.panel,
+                        down: e.down,
+                        resync: e.resync,
+                    });
+                    if sent.is_err() {
+                        return;
+                    }
+                }
             }));
+            watches.push(watch);
         }
         Ok(Self {
             edges,
-            stop,
-            threads,
-            quality,
-            lost,
-            pads: pads.to_vec(),
+            watches,
+            _forwarders: forwarders,
         })
     }
 
+    /// Edges the masters dropped because their rings were full.
     pub fn lost(&self) -> u64 {
-        self.lost.load(Ordering::Relaxed)
+        self.watches.iter().map(krakenpad::EdgeWatch::lost).sum()
     }
 
     /// How each pad's clocks were matched, last seen.
     pub fn quality(&self) -> Vec<SyncQuality> {
-        self.quality.lock().unwrap().clone()
-    }
-}
-
-impl Drop for Watcher {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        for t in self.threads.drain(..) {
-            let _ = t.join();
-        }
-        for pad in &self.pads {
-            let _ = pad.stop_edges();
-        }
-    }
-}
-
-/// One burst of probes, the best of them put into `map`.
-fn burst(pad: &Pad, map: &mut ClockMap) {
-    let mut best: Option<(ClockProbe, u64)> = None;
-    for _ in 0..BURST {
-        let t0 = clock::now();
-        let Ok(probe) = pad.clock_probe() else {
-            continue;
-        };
-        let t1 = clock::now();
-        if best
-            .as_ref()
-            .is_none_or(|b| probe.round_trip < b.0.round_trip)
-        {
-            best = Some((probe, t0 + (t1 - t0) / 2));
-        }
-    }
-    if let Some((probe, mid)) = best {
-        map.add(&probe, mid);
-    }
-}
-
-fn watch(
-    pad: &Pad,
-    serial: &Arc<str>,
-    batches: &Receiver<krakenpad::EdgeBatch>,
-    out: &Sender<DeviceEdge>,
-    stop: &AtomicBool,
-    lost: &AtomicU64,
-    report: impl Fn(SyncQuality),
-) {
-    let mut map = ClockMap::default();
-    // Edges that came before the first match, kept until there is one.
-    let mut waiting = Vec::new();
-    let mut next = std::time::Instant::now();
-    while !stop.load(Ordering::Relaxed) {
-        if std::time::Instant::now() >= next {
-            burst(pad, &mut map);
-            report(map.quality());
-            next = std::time::Instant::now() + EVERY;
-        }
-        match batches.recv_timeout(Duration::from_millis(20)) {
-            Ok(b) => {
-                lost.fetch_add(u64::from(b.lost), Ordering::Relaxed);
-                waiting.push(b);
-            }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return,
-        }
-        if map.fit.is_none() {
-            continue;
-        }
-        for b in waiting.drain(..) {
-            for e in &b.edges {
-                let Some(at) = map.host_ns(e.master_us) else {
-                    continue;
-                };
-                let _ = out.send(DeviceEdge {
-                    serial: Arc::clone(serial),
-                    at,
-                    received: b.received,
-                    panel: e.panel,
-                    down: e.down,
-                    resync: e.resync,
-                });
-            }
-        }
+        self.watches
+            .iter()
+            .map(krakenpad::EdgeWatch::quality)
+            .collect()
     }
 }
 
@@ -444,40 +266,6 @@ pub fn compare(
 mod tests {
     use super::*;
 
-    fn probe(master_us: u32, rtt_us: u64) -> ClockProbe {
-        ClockProbe {
-            round_trip: Duration::from_micros(rtt_us),
-            master_receive_us: master_us,
-            master_send_us: master_us,
-        }
-    }
-
-    /// Master clock at `ppm` fast against the host's, 5 s into the host's.
-    #[test]
-    fn it_finds_the_offset_and_the_drift_across_a_wrap() {
-        let mut map = ClockMap::default();
-        let ppm = 30.0;
-        for k in 0..30u64 {
-            let host_ns = 5_000_000_000 + k * 2_000_000_000;
-            // The master's µs, wrapping, 4_294_000_000 at the first probe.
-            let master = (4_294_000_000.0 + (k as f64 * 2e6) * (1.0 + ppm * 1e-6)) as u64;
-            map.add(&probe(master as u32, 600), host_ns);
-        }
-        let q = map.quality();
-        assert!((q.drift_ppm + ppm).abs() < 1.0, "{q:?}");
-        assert!(q.residual_us < 5.0, "{q:?}");
-        // An edge 40 s later, past the wrap.
-        let k = 20.5;
-        let host = 5_000_000_000.0 + k * 2e9;
-        let master = (4_294_000_000.0 + (k * 2e6) * (1.0 + ppm * 1e-6)) as u64 as u32;
-        let got = map.host_ns(master).unwrap() as f64;
-        assert!(
-            (got - host).abs() < 10_000.0,
-            "{} us off",
-            (got - host) / 1e3
-        );
-    }
-
     fn report(at: u64, panel: u8, down: bool) -> ReportEdge {
         ReportEdge {
             serial: "S".into(),
@@ -519,13 +307,5 @@ mod tests {
         assert!((c.packet_delay.min - 1.0).abs() < 1e-9 && (c.packet_delay.max - 2.0).abs() < 1e-9);
         // Sorted by the pad's time.
         assert!(c.pairs.windows(2).all(|w| w[0].pad_at <= w[1].pad_at));
-    }
-
-    #[test]
-    fn with_one_probe_the_clocks_run_alike() {
-        let mut map = ClockMap::default();
-        map.add(&probe(1_000, 500), 9_000_000);
-        assert_eq!(map.host_ns(3_000), Some(11_000_000));
-        assert!(ClockMap::default().host_ns(5).is_none());
     }
 }

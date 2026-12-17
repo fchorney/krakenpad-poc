@@ -1,16 +1,37 @@
-//! How the SDK reaches a master: hidapi in use, a fake master in tests.
+//! How the SDK reaches a master: hidapi by default, a program's own HID layer
+//! through [`Opener`], a fake master in tests.
+//!
+//! A program that already has a HID layer (deadsync does) builds the SDK with
+//! `default-features = false`, implements [`Opener`] over its own layer and
+//! gives it to [`Context::with_opener`](crate::Context::with_opener).
 
+#[cfg(feature = "hidapi")]
 use std::ffi::CString;
 
 use crate::error::{Error, Result};
+#[cfg(feature = "hidapi")]
 use crate::protocol::{
     BOOTLOADER_PID, OUT_PACKET_MAX, OUT_PACKET_MIN, PID, PRODUCT, USAGE, USAGE_PAGE, VID,
     out_report_size,
 };
 
+/// The identifiers a transport needs to pick the right interfaces out of a
+/// program's device list (`docs/USB_PROTOCOL.md`).
+pub mod ids {
+    pub use crate::protocol::{
+        BOOTLOADER_PID, JOYSTICK_USAGE, JOYSTICK_USAGE_PAGE, OUT_PACKET_MAX, OUT_PACKET_MIN, PID,
+        PRODUCT, USAGE, USAGE_PAGE, VID,
+    };
+    /// The size of an OUT packet to the master (1024 at High Speed, 64 at Full
+    /// Speed), from the vendor interface's report descriptor: what
+    /// [`Link::out_packet`](super::Link::out_packet) must return. None if the
+    /// descriptor has no output report.
+    pub use crate::protocol::out_report_size;
+}
+
 /// One open handle on a pad's vendor interface. Each pad has two: the reader
 /// thread owns one, callers write through the other.
-pub(crate) trait Link: Send {
+pub trait Link: Send {
     /// One packet into `buf`; Ok(0) if none arrived within `timeout_ms`.
     fn read(&mut self, buf: &mut [u8], timeout_ms: i32) -> Result<usize>;
     /// One packet of [`Link::out_packet`] bytes, without the report ID.
@@ -20,7 +41,7 @@ pub(crate) trait Link: Send {
     fn out_packet(&self) -> usize;
 }
 
-pub(crate) trait Opener: Send {
+pub trait Opener: Send {
     /// Paths of every KrakenPad vendor interface plugged in now.
     fn scan(&mut self) -> Vec<String>;
     /// The USB serial number of a path the last scan returned.
@@ -32,16 +53,45 @@ pub(crate) trait Opener: Send {
     /// Paths of every Teensy in its bootloader, as of this call.
     fn bootloaders(&mut self) -> Vec<String>;
     fn open_bootloader(&mut self, path: &str) -> Result<Box<dyn Bootloader>>;
+    /// The joystick interface of the pad whose vendor interface is at `path`
+    /// (the same USB device: match by serial number, or by parent), for
+    /// [`Pad::watch_input`](crate::Pad::watch_input). A transport that can't
+    /// open it leaves this as is, and `watch_input` reports that.
+    fn open_joystick(&mut self, _path: &str) -> Result<Box<dyn InputLink>> {
+        Err(Error::Hid(
+            "this transport can't open the joystick interface".into(),
+        ))
+    }
+}
+
+/// One joystick input report, with the time the transport knew it by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InputReport {
+    /// Bytes written into the caller's buffer.
+    pub len: usize,
+    /// When the report reached the host, on the clock handed to
+    /// `watch_input`, if the transport knows it better than "now" (a kernel
+    /// timestamp, for one). `None` has the SDK read the clock itself.
+    pub at: Option<u64>,
+}
+
+/// The pad's joystick interface, open for reading.
+pub trait InputLink: Send {
+    /// One report into `buf`, report ID first; `None` if none arrived within
+    /// `timeout_ms`. An error ends the watch (the pad is gone).
+    fn read(&mut self, buf: &mut [u8], timeout_ms: i32) -> Result<Option<InputReport>>;
 }
 
 /// PJRC's HalfKay, open for writing.
-pub(crate) trait Bootloader: Send {
+pub trait Bootloader: Send {
     /// One report, without the report ID. An error may only mean it is busy.
     fn write(&mut self, packet: &[u8]) -> Result<()>;
 }
 
+#[cfg(feature = "hidapi")]
 struct HidBootloader(hidapi::HidDevice);
 
+#[cfg(feature = "hidapi")]
 impl Bootloader for HidBootloader {
     fn write(&mut self, packet: &[u8]) -> Result<()> {
         let mut out = vec![0; 1 + packet.len()];
@@ -53,10 +103,12 @@ impl Bootloader for HidBootloader {
 
 /// The SDK's own hidapi context. hidapi 2.6 allows several in one process, so
 /// this doesn't clash with a game's other HID code.
+#[cfg(feature = "hidapi")]
 pub(crate) struct HidOpener {
     api: hidapi::HidApi,
 }
 
+#[cfg(feature = "hidapi")]
 impl HidOpener {
     pub fn new() -> Result<Self> {
         Ok(HidOpener {
@@ -65,6 +117,7 @@ impl HidOpener {
     }
 }
 
+#[cfg(feature = "hidapi")]
 impl Opener for HidOpener {
     fn scan(&mut self) -> Vec<String> {
         if self.api.refresh_devices().is_err() {
@@ -118,8 +171,43 @@ impl Opener for HidOpener {
         let c = CString::new(path).map_err(|_| Error::Hid("path contains NUL".into()))?;
         Ok(Box::new(HidBootloader(self.api.open_path(&c)?)))
     }
+
+    fn open_joystick(&mut self, path: &str) -> Result<Box<dyn InputLink>> {
+        // The joystick is another interface of the same USB device: the one
+        // with the same serial number, on the Generic Desktop page.
+        let serial = self
+            .serial(path)
+            .ok_or_else(|| Error::Hid("the pad has no USB serial number".into()))?;
+        let joy = self
+            .api
+            .device_list()
+            .find(|d| {
+                d.vendor_id() == VID
+                    && d.product_id() == PID
+                    && d.usage_page() == crate::protocol::JOYSTICK_USAGE_PAGE
+                    && d.usage() == crate::protocol::JOYSTICK_USAGE
+                    && d.serial_number() == Some(serial.as_str())
+            })
+            .map(|d| d.path().to_owned())
+            .ok_or_else(|| Error::Hid("the pad's joystick interface isn't listed".into()))?;
+        Ok(Box::new(HidInput(self.api.open_path(&joy)?)))
+    }
 }
 
+#[cfg(feature = "hidapi")]
+struct HidInput(hidapi::HidDevice);
+
+#[cfg(feature = "hidapi")]
+impl InputLink for HidInput {
+    fn read(&mut self, buf: &mut [u8], timeout_ms: i32) -> Result<Option<InputReport>> {
+        match self.0.read_timeout(buf, timeout_ms)? {
+            0 => Ok(None),
+            len => Ok(Some(InputReport { len, at: None })),
+        }
+    }
+}
+
+#[cfg(feature = "hidapi")]
 struct HidLink {
     dev: hidapi::HidDevice,
     out_packet: usize,
@@ -127,6 +215,7 @@ struct HidLink {
     out: Vec<u8>,
 }
 
+#[cfg(feature = "hidapi")]
 impl HidLink {
     fn open(api: &hidapi::HidApi, path: &std::ffi::CStr) -> Result<Self> {
         let dev = api.open_path(path)?;
@@ -146,6 +235,7 @@ impl HidLink {
     }
 }
 
+#[cfg(feature = "hidapi")]
 impl Link for HidLink {
     fn read(&mut self, buf: &mut [u8], timeout_ms: i32) -> Result<usize> {
         Ok(self.dev.read_timeout(buf, timeout_ms)?)

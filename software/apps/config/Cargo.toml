@@ -11,7 +11,7 @@ license = "GPL-3.0-only"
 
 [dependencies]
 # sim: the --sim flag's simulated pads.
-krakenpad = { path = "../../sdk", features = ["sim"] }
+krakenpad = { path = "../../sdk", features = ["sim", "serde"] }
 # The latest release when the app was started (2026-10-27), pinned exactly
 # (docs/HOST_SOFTWARE.md → versions).
 eframe = { version = "=0.37.0", features = ["persistence"] }

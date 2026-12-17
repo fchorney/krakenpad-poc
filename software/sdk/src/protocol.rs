@@ -6,17 +6,21 @@
 
 /// Teensyduino's VID and the PID the master borrows during development
 /// (`docs/USB_PROTOCOL.md` → "Device identification").
-pub(crate) const VID: u16 = 0x16C0;
-pub(crate) const PID: u16 = 0x0487;
-pub(crate) const PRODUCT: &str = "KrakenPad";
+pub const VID: u16 = 0x16C0;
+pub const PID: u16 = 0x0487;
+pub const PRODUCT: &str = "KrakenPad";
 /// PJRC's bootloader, which every Teensy shows while it can be written.
-pub(crate) const BOOTLOADER_PID: u16 = 0x0478;
+pub const BOOTLOADER_PID: u16 = 0x0478;
 /// Guards the reboot command against a stray byte.
 pub(crate) const REBOOT_MAGIC: &[u8; 4] = b"BOOT";
 /// The vendor interface's top-level collection. The joystick shares the
 /// VID/PID but is Generic Desktop / Joystick.
-pub(crate) const USAGE_PAGE: u16 = 0xFF00;
-pub(crate) const USAGE: u16 = 0x0001;
+pub const USAGE_PAGE: u16 = 0xFF00;
+pub const USAGE: u16 = 0x0001;
+/// The joystick interface (Generic Desktop / Joystick): nine buttons and a
+/// sequence number, one report `[1, panels 0-7, panel 8, sequence]`.
+pub const JOYSTICK_USAGE_PAGE: u16 = 0x01;
+pub const JOYSTICK_USAGE: u16 = 0x04;
 
 /// The protocol version this SDK speaks (device info byte 1). Version 2
 /// (2026-10-21): a two-byte payload length, and OUT packets sized by the
@@ -30,8 +34,8 @@ pub(crate) const IN_PACKET: usize = 64;
 /// Packets to the master are 1024 bytes at High Speed and 64 at Full Speed.
 /// The transport reads the size from the report descriptor before its first
 /// write; these bound what it accepts.
-pub(crate) const OUT_PACKET_MIN: usize = 64;
-pub(crate) const OUT_PACKET_MAX: usize = 1024;
+pub const OUT_PACKET_MIN: usize = 64;
+pub const OUT_PACKET_MAX: usize = 1024;
 /// Kind, transaction ID, flags, payload length u16.
 const HEADER: usize = 5;
 /// No message the master sends is longer than Get config (182 bytes); this
@@ -180,7 +184,8 @@ impl Reassembler {
 /// Bytes in the output report, from the vendor interface's HID report
 /// descriptor: the report count and size in force at its Output item. Walks
 /// short items only; the master's descriptor has no long ones.
-pub(crate) fn out_report_size(desc: &[u8]) -> Option<usize> {
+#[cfg_attr(not(feature = "hidapi"), allow(dead_code))]
+pub fn out_report_size(desc: &[u8]) -> Option<usize> {
     let (mut i, mut count, mut size) = (0, 0usize, 0usize);
     while i < desc.len() {
         let prefix = desc[i];

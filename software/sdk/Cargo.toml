@@ -5,26 +5,34 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license = "MIT"
 
 # hidapi 2.6.7 with deadsync's backends, so its Windows 7 patch
 # ([patch.crates-io]) covers the SDK too. One declaration for every target,
 # plus the backend per OS; Cargo merges the features.
 [features]
+# The SDK's own hidapi transport (`Context::new`). On by default. A program
+# with its own HID layer (deadsync has one) turns it off and supplies an
+# `Opener` to `Context::with_opener`, so hidapi isn't built at all.
+default = ["hidapi"]
 # Simulated pads (krakenpad::sim), for building and trying apps without a pad.
 # Off by default, so games don't build it.
 sim = []
+# Serialize on the SDK's plain data types (the config app writes them to files).
+serde = ["dep:serde"]
 
 [dependencies]
-hidapi = { version = "2.6.7", default-features = false }
+serde = { version = "1", features = ["derive"], optional = true }
+hidapi = { version = "2.6.7", default-features = false, optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-hidapi = { version = "2.6.7", default-features = false, features = ["windows-native"] }
+hidapi = { version = "2.6.7", default-features = false, features = ["windows-native"], optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-hidapi = { version = "2.6.7", default-features = false, features = ["linux-static-hidraw"] }
+hidapi = { version = "2.6.7", default-features = false, features = ["linux-static-hidraw"], optional = true }
 
 # Each pad is opened twice, a read handle for its reader thread and a write
 # handle for callers, as rustmaniax-sdk does. macOS opens exclusively unless
 # this is on; Linux (hidraw) and Windows already share.
 [target.'cfg(target_os = "macos")'.dependencies]
-hidapi = { version = "2.6.7", default-features = false, features = ["macos-shared-device"] }
+hidapi = { version = "2.6.7", default-features = false, features = ["macos-shared-device"], optional = true }

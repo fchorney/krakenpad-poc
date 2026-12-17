@@ -18,7 +18,7 @@ use crate::protocol::{
     self, Feed, IN_PACKET, KIND_CMD, KIND_EVENT, KIND_RESP, KIND_STREAM, OUT_PACKET_MAX,
     OUT_PACKET_MIN, RESP_ERROR, Reassembler, STREAM_EDGES, STREAM_FSR, cmd, evt,
 };
-use crate::transport::{Bootloader, Link, Opener};
+use crate::transport::{Bootloader, InputLink, InputReport, Link, Opener};
 
 pub(crate) struct FakeMaster {
     pub player: u8,
@@ -50,6 +50,10 @@ pub(crate) struct FakeMaster {
     pub edges_on: bool,
     pub unplugged: bool,
     pub clock_us: u32,
+    /// Joystick reports not yet read, and the state they describe.
+    pub joystick: VecDeque<[u8; 4]>,
+    pub joy_mask: u16,
+    pub joy_seq: u8,
     pub to_host: VecDeque<Vec<u8>>,
     /// Packets the host wrote, by size: a check that it used the right one.
     pub packets_from_host: Vec<usize>,
@@ -106,6 +110,9 @@ impl Default for FakeMaster {
             edges_on: false,
             unplugged: false,
             clock_us: 10_000,
+            joystick: VecDeque::new(),
+            joy_mask: 0,
+            joy_seq: 0,
             to_host: VecDeque::new(),
             packets_from_host: Vec::new(),
             reassembler: Reassembler::default(),
@@ -197,6 +204,19 @@ impl FakeMaster {
         let mut m = vec![STREAM_EDGES, 0, panel | (down as u8) << 4];
         m.extend(self.clock_us.to_le_bytes());
         self.send(KIND_STREAM, 0, &m);
+    }
+
+    /// A change of the joystick report: panel `panel` pressed or released.
+    #[allow(dead_code)]
+    pub fn joystick_change(&mut self, panel: u8, down: bool) {
+        if down {
+            self.joy_mask |= 1 << panel;
+        } else {
+            self.joy_mask &= !(1 << panel);
+        }
+        self.joy_seq = self.joy_seq.wrapping_add(1);
+        let [lo, hi] = self.joy_mask.to_le_bytes();
+        self.joystick.push_back([1, lo, hi, self.joy_seq]);
     }
 
     pub fn presence(&mut self, panel: u8, present: bool) {
@@ -541,6 +561,17 @@ impl Opener for FakeOpener {
         }))
     }
 
+    fn open_joystick(&mut self, path: &str) -> Result<Box<dyn InputLink>> {
+        let ms = self.bus.masters.lock().unwrap();
+        let m = ms
+            .iter()
+            .find(|(p, _)| p == path)
+            .ok_or(Error::Hid("no such path".into()))?
+            .1
+            .clone();
+        Ok(Box::new(FakeInput { master: m }))
+    }
+
     fn open(&mut self, path: &str) -> Result<(Box<dyn Link>, Box<dyn Link>)> {
         let ms = self.bus.masters.lock().unwrap();
         let m = ms
@@ -559,6 +590,32 @@ impl Opener for FakeOpener {
                 reads: false,
             }),
         ))
+    }
+}
+
+struct FakeInput {
+    master: Arc<Mutex<FakeMaster>>,
+}
+
+impl InputLink for FakeInput {
+    fn read(&mut self, buf: &mut [u8], timeout_ms: i32) -> Result<Option<InputReport>> {
+        let deadline = Instant::now() + Duration::from_millis(timeout_ms.max(0) as u64);
+        loop {
+            {
+                let mut m = self.master.lock().unwrap();
+                if m.unplugged {
+                    return Err(Error::Hid("unplugged".into()));
+                }
+                if let Some(r) = m.joystick.pop_front() {
+                    buf[..4].copy_from_slice(&r);
+                    return Ok(Some(InputReport { len: 4, at: None }));
+                }
+            }
+            if Instant::now() >= deadline {
+                return Ok(None);
+            }
+            thread::sleep(Duration::from_micros(200));
+        }
     }
 }
 

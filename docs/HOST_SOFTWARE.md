@@ -593,6 +593,179 @@ own enumeration after that runs on its manager thread, which is safe. Anything
 else built on winit needs the same care, deadsync included ("Not decided"
 below).
 
+## DeadSync integration (planned 2026-12-17, nothing built)
+
+**The section "How deadsync is built" above is out of date** (read at
+`bacdc3e37`, 2026-10-20). Upstream rewrote its history since; current
+`pnn64/deadsync` main is `12e2f50`. What changed that matters here:
+- **No `hidapi` crate.** DeadSync has its own `deadlib-hid` (its Windows 7
+  patch of hidapi is gone), a ~99-package lockfile, and `rust-version = 1.100`.
+  `rustmaniax-sdk` is absorbed into `deadsync-smx`. So the "versions match
+  deadsync" table above no longer holds for `hidapi` and `rust-version`.
+- **`deadsync-reflex` is the template** for a third-party pad: `start(data_dir,
+  on_pad, on_sys)` emits `PadEvent::RawButton` plus `GpSystemEvent`, has
+  `trigger_label`, and its own ID and button-code bases in
+  `deadsync-input/src/devices.rs`.
+- **`PadEvent` carries `timestamp: Instant` and `host_nanos: u64`**, and judging
+  maps `captured_host_nanos` to song time
+  (`deadsync-gameplay/src/judgment_input.rs`), so a pad's own stamps can feed
+  judging directly. Host clock: `deadlib_platform::host_time::now_nanos()`.
+- Native HID skips devices another backend owns (`native_input_host()` in
+  `deadsync-shell/src/input_backend.rs`); the Kraken needs a VID/PID entry.
+- The FSR editor is `deadsync-input-fsr` (`BackendKind`, `PadView`,
+  `ValueCurve`); pad profiles are `padconfig.ini`.
+
+**DECIDED 2026-12-17 (the user):**
+1. **Fork first, upstream later:** branch `fc/krakenpad` in `fchorney/deadsync`
+   off upstream main (created, no commits; not tracking upstream); an upstream
+   PR once the USB protocol stops changing (it went 4 → 7 in two days, and the
+   SDK refuses any mismatch).
+2. **The SDK gets a pluggable transport:** `hidapi` becomes an optional default
+   feature, `Opener` / `Link` become public, `Context::with_opener`. DeadSync
+   supplies a `deadlib-hid` transport. One protocol implementation, as decided
+   2026-10-20. Rejected: porting the protocol into DeadSync (a second
+   implementation to keep in step) and putting `hidapi` back in DeadSync's build.
+3. **v1 is native input plus pad-clock timestamps.** Configure Pads, profiles
+   and lights come later.
+
+**Order of work** (one session each; the plan file this came from was
+`~/.claude/plans/ok-before-we-run-starry-zebra-*.md`):
+1. **SDK:** the `hidapi` feature and public transport; a joystick interface
+   (`Opener::open_joystick`, 9-button report plus sequence, `Pad::watch_input`);
+   **move the Tester's clock sync into the SDK** (probe burst of 4 every 2 s,
+   shortest round trip, fit over the last 60, ±500 ppm rejection) and add
+   `Pad::watch_stamped_input`, which matches each report change to its edge
+   (same panel and direction) and returns the edge's host time, or the report's
+   with a fallback flag. The Tester switches to it. The joystick report stays
+   the authoritative press state; edges only refine the time (1–5 report
+   changes per run have no edge, cause unknown). The fake master gets both
+   streams. **DECIDED 2026-12-17 (the user): the SDK is MIT**, which GPL-3.0
+   DeadSync can use. (The config app stays GPL-3.0-only.)
+   **Built 2026-12-17, checked against the fake master only (no pad, no
+   hidapi joystick run yet):** `license = "MIT"` and `software/sdk/LICENSE`;
+   default feature `hidapi` (off: `--no-default-features` builds with no hidapi
+   at all); `krakenpad::transport` public (`Opener`, `Link`, `Bootloader`,
+   `InputLink`, `ids`) and `Context::with_opener`; `Opener::open_joystick`
+   (hidapi's finds the Generic Desktop / Joystick interface with the same USB
+   serial); `krakenpad::ClockMap` / `EdgeWatch` / `Pad::watch_host_edges` (the
+   Tester's clock sync, moved; the Tester's `Watcher` now sits on it);
+   `Pad::watch_input_with(clock, Timestamps::{Report, Pad}, sink)` (and
+   `watch_input`, the same on a channel) handing `InputChange { panel, down,
+   at, pad_stamped }` to the sink. **In Report mode the thread that read the
+   joystick report calls the sink itself**, with no matcher thread and no
+   channel in between; Pad mode adds one hop to the matcher. Matching
+   rules (`input.rs`, tested): an edge matches a report change of the same
+   panel and direction if it is up to 100 ms before it or 2 ms after; the
+   edge's time is clamped to the report's; a change waits **4 ms** for its edge
+   and goes out with the report's time if none came; one panel's changes keep
+   their order; the first report only sets the starting state. An optional
+   `serde` feature serializes `SyncQuality`. **Not yet:** a run with a real
+   pad through `watch_input`, the Tester switching to `watch_input` (it
+   compares the two clocks itself, so it stays on `watch_host_edges`).
+2. **`deadsync-krakenpad` crate**, modelled on `deadsync-reflex`: a
+   `deadlib-hid` transport (feature `macos-shared-device`); `krakenpad` as a git
+   dependency pinned by rev; `start(config, on_pad, on_sys)` makes the SDK
+   `Context` on a thread of its own (the macOS winit trap above); one watcher per
+   pad emits `RawButton` (id = base + player from the master's DIP, code = base
+   + panel); `trigger_label` "Kraken P1 UL" … "Kraken P1 DR". Ini
+   `KrakenPadInput` (next launch, like SMX) and `KrakenPadTimestamps = Report |
+   Pad`, **default Report** until the Mac is measured and the unmatched changes
+   are understood. Shell wiring: a `GamepadBackend` variant, the ID and code
+   bases, `launch_input_backends`, the VID/PID in `native_input_host()`, the
+   button labeler.
+   **Built 2026-12-17 in `../deadsync` on `fc/krakenpad` (uncommitted; checks
+   below were cargo tests and `cargo check` only, no run against a pad yet):**
+   - `crates/deadsync-krakenpad`: `start(Config, on_pad, on_sys)` runs the SDK
+     `Context` on a thread of its own, and a pad connecting starts a
+     `Pad::watch_input_with(now_nanos, timestamps, sink)` whose sink builds the
+     event and calls `on_pad` (so no per-pad threads); the SDK's
+     `PadDisconnected` stops it; `hid.rs` is the SDK transport
+     over `deadlib-hid` (the SDK is a **path** dependency with
+     `default-features = false`, so hidapi isn't built; to become a git rev
+     before any upstream PR). An `InputChange` becomes `PadEvent::RawButton`:
+     `host_nanos` = the change's time as it is (a pad stamp in Pad mode),
+     `timestamp` = that moment as an `Instant`, code = `0x4B50_0000` + panel,
+     `uuid` from the USB serial, `PadId` = `KRAKENPAD_PAD_ID_BASE` (67) + the
+     master's player DIP. `owns_device` makes the platform backends skip VID
+     `16C0` / PID `0487` when `KrakenPadInput` is on, so there is no duplicate
+     generic gamepad and no `RawAxis`. Labels "Kraken P1 UL" … "Kraken P2 DR".
+   - `deadsync-input`: `KRAKENPAD_PAD_ID_BASE`, `PAD_ID_COUNT_CAP` now
+     base + 4, `KRAKENPAD_BUTTON_CODE_BASE`, `GamepadBackend::KrakenPad`, and
+     `install_krakenpad_default_bindings` (**L = panel 3, D = 7, U = 1,
+     R = 5**; players 0 and 1 only; never overrides an existing KrakenPad
+     binding; run when a pad connects, outside gameplay, so a mapping cleared
+     on purpose comes back at the next connect: **a caveat, no "set up
+     before" record yet**).
+   - `deadsync-config`: ini keys `KrakenPadInput` (0/1, default 0) and
+     `KrakenPadTimestamps` (`Report` default, or `Pad`), next launch, as
+     `SmxInput` is. No options-screen entry yet.
+   - Shell: `input_backend.rs` starts it, the labeler and `native_input_host`
+     know it; `app/krakenpad_runtime.rs` maps on connect.
+     `tests/architecture_boundaries.rs` and `layer_dependencies.rs` pass
+     (275 tests), with the labeler's expected source text and the "no OS input
+     backend" check extended to the new crate.
+   - **Built on the dancebox** (not run) in `~/src/kp-test/` (its own copy of
+     both trees, so the play checkout in `~/src/deadsync` and its config are
+     untouched).
+   - **Run on the real pad (master #2, dancebox, 2026-12-17):** the
+     `watch` example (`cargo run --release -p deadsync-krakenpad --example
+     watch -- report|pad [seconds]`) found the pad through `deadlib-hid`, handshook,
+     opened the joystick interface and reported "connected: KrakenPad P2"
+     (the master's DIP value is 1, which is P2). **Presses seen, 2026-12-17,
+     the user stepping on it:** `report` 67 changes, all labelled right, the
+     callback 0-4 us after the SDK's read; `pad` 76 changes, **0 without a pad
+     stamp**, 0 edges lost, clock match 8 bursts, best round trip 354 us,
+     17.8 us sd residual, +6.4 ppm; the changes were 200-1200 us old at the
+     callback (mostly 250-500: USB delivery plus matching; a constant offset
+     can't be told from that). A 76-change sample says nothing yet on whether
+     the 1-5 edge-less changes per Tester run are gone.
+   - **In DeadSync itself, 2026-12-17, the user playing P2 on the dancebox
+     (isolated copy of the config in `~/src/kp-test/xdg/`, `run.sh report|pad`,
+     `InputDebounceTime=0.020` as in their config):** both modes played fine
+     in a song ("worked fine", the user; wrong shoes, so errors were theirs; menus
+     unmapped by their choice). **`pad` mode, ~5.5 min, two songs: 2851 changes,
+     0 without a pad stamp, 0 edges lost; clock match 60 bursts, residual
+     24-30 us sd, drift up to +1.7 ppm, best round trip 323-346 us** (the 20 s
+     log lines). No difference felt between the modes. Not shown: how the stamps
+     change judging (no offsets compared), and the last ~13 s (the shell never calls
+     `shutdown()`). The copy had online submission on, so scores from the
+     first sessions may have gone to GrooveStats / ArrowCloud (fine, the user).
+   - **DeadSync's "debounce" is not a hardware debounce** (the user's point;
+     `deadsync-input/src/debounce.rs`, ITGmania parity): one window per input
+     gives the minimum gap between reported edges, press or release. The first
+     edge after a quiet window passes at once; an edge inside the window waits
+     for it, keeping its raw timestamp, and a flip back before then removes both.
+     The user's `InputDebounceTime=0.020` can therefore swallow the pad's own
+     1 ms footswitch release pulse when it follows another reported edge within
+     20 ms. **Not yet compared with 0.**
+   - **How DeadSync takes an event (read 2026-12-17, not measured):** the
+     backend thread posts it to the event loop (`UserEvent::Pad`), `map_pad`
+     carries `host_nanos` through to `captured_host_nanos`, gameplay queues it
+     and drains the queue in its update (`process_input_edges`), judging by the
+     captured time mapped to song time. So the polling rate sets how soon the
+     host sees a press; event-loop and frame timing only delay when it is
+     handled, not what time it is judged at. Linux evdev blocks in `poll`, no
+     fixed interval.
+   - **Still to do:** run it on the pad (Test Input shows "Kraken P1 …" for all
+     nine, no `RawAxis`, no second gamepad; P1 holds across a USB replug and a
+     12 V cut); a song in Report mode and one in Pad mode; the Mac.
+3. **Later:** Configure Pads (`BackendKind::KrakenPad`; calibrated 0–1000 on
+   `ValueCurve::linear(1000)`, `baseline` = tare, press and release per sensor,
+   sensor on/off, debounce; re-press and timing stay in the config app; edits
+   through `queue_config`), `padconfig.ini` profiles, then lights (SMX 9×25 RGB
+   frames remapped to our serpentine order as `0x08` frames; check our 100 ms
+   panel timeout against SMX's 400 ms unchanged-frame cadence).
+
+**Verify:** SDK tests with and without default features; the config app and its
+Tester still work; `cargo test -p deadsync-krakenpad` (matching, a missing edge
+falling back, disconnects) and DeadSync's `tests/layer_dependencies.rs`. On the
+dancebox with master #2: Test Input shows "Kraken P1 …" for all nine panels,
+no `RawAxis`, no duplicate generic gamepad; P1 holds across a USB replug and a
+12 V cut; one song in Report mode and one in Pad mode, compared by offset sd
+and fallback count. Then the same on the Mac (also the open "Pad clock" item in
+`docs/STATUS.md`). Both machines are on `rustc` 1.100.1, which DeadSync needs.
+(The SDK's own `rust-version` is still 1.97.)
+
 ## Not decided
 
 - **Whether `Context::new()` should start hidapi on the SDK's manager thread**
