@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -71,6 +72,10 @@ pub struct PlaySetup {
     pub autoplay: Option<Vec<Edge>>,
     /// The pads whose sensor readings are kept.
     pub sensors: Vec<Pad>,
+    /// An A/B trial's changes of side, (ms, the changed config), and where
+    /// they are sent.
+    pub switches: Vec<(f64, bool)>,
+    pub switch: Option<Sender<bool>>,
 }
 
 /// A chart being played.
@@ -84,6 +89,8 @@ pub struct Play {
     setup: PlaySetup,
     /// The next of the autoplayer's edges.
     next: usize,
+    /// The next of the trial's changes.
+    switched: usize,
     /// Each pad's panels, of those that count.
     pads: HashMap<Arc<str>, u16>,
 }
@@ -97,6 +104,7 @@ impl Play {
             seen: HashMap::new(),
             setup,
             next: 0,
+            switched: 0,
             pads: HashMap::new(),
         }
     }
@@ -163,6 +171,15 @@ impl Play {
         {
             self.edge(e);
             self.next += 1;
+        }
+        while let Some(&(at, side)) = self.setup.switches.get(self.switched)
+            && at <= now
+        {
+            if let Some(tx) = &self.setup.switch {
+                // Its thread outlasts the run.
+                let _ = tx.send(side);
+            }
+            self.switched += 1;
         }
         self.judge.advance(now - JUDGE_BEHIND_MS);
     }
@@ -474,6 +491,8 @@ mod tests {
             pad: None,
             assist_tick: true,
             sensors: Vec::new(),
+            switches: Vec::new(),
+            switch: None,
         };
         let mix = Mix::new(Sound::Both, 0.0);
         let engine = Engine::start(180.0, mix, Some(setup), egui::Context::default()).unwrap();

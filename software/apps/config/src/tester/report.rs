@@ -8,6 +8,9 @@ use super::judge::{Grade, HoldState, Judge, State};
 
 /// A press this soon after a release on the same panel is a quick re-press, ms.
 pub const QUICK_MS: f64 = 30.0;
+/// A gap this much over the pad's re-press pulse or less is the pulse itself
+/// (measured 0.9 to 1.0 ms for a 1 ms pulse, 2026-12-16), ms.
+pub const PULSE_SLACK_MS: f64 = 0.5;
 /// The second foot of a footswitch this much later than the run's mean is late,
 /// ms. A first guess, to tune from real runs.
 pub const LATE_MS: f64 = 20.0;
@@ -42,7 +45,10 @@ pub struct Report {
     pub footswitches: Footswitches,
     /// (panel, ms, ms since the release).
     pub quick: Vec<(u8, f64, f64)>,
-    /// Presses that hit no note: (panel, ms).
+    /// The pad's footswitch re-press firing: (panel, ms). Wanted on a
+    /// footswitch; `true` if no note asked for it.
+    pub repressed: Vec<(u8, f64, bool)>,
+    /// Presses that hit no note, re-presses aside: (panel, ms).
     pub ghosts: Vec<(u8, f64)>,
     /// (panel, ms of the hold's head).
     pub dropped_holds: Vec<(u8, f64)>,
@@ -63,8 +69,9 @@ fn held_through(edges: &[Edge], panel: u8, from: f64, to: f64) -> bool {
     down_at_to && !mine().any(|e| !e.down && e.at >= from && e.at <= to)
 }
 
-/// `edges` in time order, as the judge was given them.
-pub fn report(judge: &Judge, edges: &[Edge]) -> Report {
+/// `edges` in time order, as the judge was given them. `pulse` is the pad's
+/// re-press release pulse in ms, if its re-press is on.
+pub fn report(judge: &Judge, edges: &[Edge], pulse: Option<u8>) -> Report {
     let timing = stats(judge.offsets());
 
     let mut arrows: Vec<Arrow> = Vec::new();
@@ -138,6 +145,8 @@ pub fn report(judge: &Judge, edges: &[Edge]) -> Report {
 
     let mut released = [None; 9];
     let mut quick = Vec::new();
+    let mut repressed = Vec::new();
+    let mut ghosts = judge.strays.clone();
     for e in edges {
         let Some(last) = released.get_mut(usize::from(e.panel)) else {
             continue;
@@ -147,7 +156,15 @@ pub fn report(judge: &Judge, edges: &[Edge]) -> Report {
         } else if let Some(up) = last.take()
             && e.at - up < QUICK_MS
         {
-            quick.push((e.panel, e.at, e.at - up));
+            if pulse.is_some_and(|p| e.at - up <= f64::from(p) + PULSE_SLACK_MS) {
+                let stray = ghosts.iter().position(|&g| g == (e.panel, e.at));
+                if let Some(i) = stray {
+                    ghosts.remove(i);
+                }
+                repressed.push((e.panel, e.at, stray.is_some()));
+            } else {
+                quick.push((e.panel, e.at, e.at - up));
+            }
         }
     }
 
@@ -156,7 +173,8 @@ pub fn report(judge: &Judge, edges: &[Edge]) -> Report {
         arrows,
         footswitches,
         quick,
-        ghosts: judge.strays.clone(),
+        repressed,
+        ghosts,
         dropped_holds: judge
             .notes
             .iter()
@@ -208,7 +226,7 @@ mod tests {
     fn a_clean_run_has_its_lateness_and_nothing_to_flag() {
         let notes = footswitches();
         let edges = autoplay::play(&notes, 150.0, 10.0, 5.0, 1);
-        let r = report(&judged(&notes, &edges), &edges);
+        let r = report(&judged(&notes, &edges), &edges, None);
         assert!((r.timing.mean - 10.0).abs() < 1.5 && (r.timing.sd - 5.0).abs() < 1.5);
         assert!(r.footswitches.pairs > 10);
         assert!(r.footswitches.merged.is_empty() && r.footswitches.late.is_empty());
@@ -231,7 +249,7 @@ mod tests {
             e.panel != pair[0].panel
                 || !((!e.down && e.at > a && e.at < b) || (e.down && (e.at - b).abs() < 1.0))
         });
-        let r = report(&judged(&notes, &edges), &edges);
+        let r = report(&judged(&notes, &edges), &edges, None);
         assert_eq!(r.footswitches.merged, [(pair[1].panel, b)]);
     }
 
@@ -247,9 +265,28 @@ mod tests {
                 down,
             });
         }
-        let r = report(&judged(&notes, &edges), &edges);
+        let r = report(&judged(&notes, &edges), &edges, None);
         assert_eq!(r.quick.len(), 1);
         assert!((r.quick[0].2 - 8.0).abs() < 1e-9);
         assert_eq!(r.ghosts.len(), 2);
+    }
+
+    #[test]
+    fn a_re_press_pulse_is_neither_a_bounce_nor_a_ghost() {
+        let notes = footswitches();
+        let mut edges = autoplay::play(&notes, 150.0, 0.0, 0.0, 1);
+        let end = edges.last().unwrap().at + 2000.0;
+        for (at, down) in [(0.0, true), (50.0, false), (51.0, true), (90.0, false)] {
+            edges.push(Edge {
+                at: end + at,
+                panel: 4,
+                down,
+            });
+        }
+        let r = report(&judged(&notes, &edges), &edges, Some(1));
+        assert!(r.quick.is_empty());
+        assert_eq!(r.repressed, [(4, end + 51.0, true)]);
+        // The first press is still one nothing asked for.
+        assert_eq!(r.ghosts, [(4, end)]);
     }
 }

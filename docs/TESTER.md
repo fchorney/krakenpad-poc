@@ -175,9 +175,56 @@ happens only after a run.
   footswitches **merged** (second foot missed with the panel held all the way)
   or **late** (more than 20 ms behind the run's mean, a first guess), presses
   **within 30 ms of a release**, presses nothing asked for, dropped holds.
+  **Changed 2026-12-16:** with re-press on, a gap no longer than the pulse plus
+  0.5 ms is the pad's own re-press, listed apart (and again where no note asked
+  for it), not as a bounce or a stray press.
 - **Checked 2026-12-16:** unit tests (a clean run flags nothing; a merged
   footswitch and a bounce are flagged) and an autoplayer run in the app, its
   folder and screen looked over.
+
+## Suggester and A/B as built (phase 5, 2026-12-16)
+
+Unit tests, and **tried on the pad by the user 2026-12-16** (the suggestion
+buttons and an A/B run; no change kept, and the settings were correct
+afterwards).
+
+- **Suggestions** show under a finished run when one pad's steps counted.
+  Rules (agreed by the user as a start; numbers are first guesses, in
+  `suggest.rs`):
+  1. **Merged footswitches:** re-press off → turn it on. On → raise the rest
+     level by 150 (up to 700), or lower the re-press level by 10 on the panels
+     that merged (never under press).
+  2. **Chatter:** twice or more on a panel, it let go and pressed again, unasked,
+     with the strongest sensor staying over 85% of the release level → lower
+     release by 20.
+  3. **An average of 10 ms or more over 20 steps** is said to be for the global
+     offset. No config change.
+- **DECIDED 2026-12-16 (the user): extra steps are not punished or flagged.**
+  Stepping to hold the beat ("ghost stepping") is normal, as in most dance
+  games. The report gives only their count.
+- **Try it (A/B):** the run's chart four times, A B A B, at least 8 beats apart,
+  B with the change. Applied in the gaps, never saved; afterwards the original
+  is applied again (and saved if nothing was unsaved before, which only clears
+  the master's flag). A and B are shown side by side and the session log notes
+  the trial. A crash or Ctrl-C mid-trial leaves B applied, unsaved, until the
+  pad is power-cycled.
+- **Keep it** applies that one change to the pad's current config and saves.
+- **Later rules (ideas, 2026-12-16):** an arrow often missed or late → make it
+  more sensitive (the user's example); debounce changes.
+
+## What the first real runs show (measured 2026-12-16)
+
+The user's runs on P2, MacBook speakers, 141–165 BPM; the complete ones with
+steps. For tuning the suggester's rules.
+
+- **Re-press gaps are 0.9–1.0 ms** with the pulse at 1 ms. A few gaps of 2–4 ms
+  also occur; cause not known.
+- **Presses nothing asked for are mostly real lifts:** between the release and
+  the next press the panel's strongest sensor fell under 100 (calibrated) in
+  most of them, mainly on Left and Right. So a suggestion must not treat one as
+  a pad fault unless the sensors stayed high.
+- **11 footswitches merged,** mostly on Up and Down. In most the panel's
+  strongest sensor stayed at 830 or more from one step to the next.
 
 ## Phases, one session each
 

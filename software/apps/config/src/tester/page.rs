@@ -2,17 +2,23 @@
 //! calibration of the global offset, and playing a generated chart.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, RichText, Sense, Stroke, vec2};
-use krakenpad::Pad;
+use krakenpad::{Pad, PadConfig};
 use serde::{Deserialize, Serialize};
 
+use super::ab::{self, Switcher};
+use super::autoplay::Edge;
 use super::beats::{self, CALIBRATION_MAX_SD, CALIBRATION_STEPS, COUNT_IN, Stats, Tap};
+use super::chart::Note;
 use super::engine::{self, DeviceDesc, Engine, PlaySetup};
-use super::play::{PlaySettings, Results};
+use super::judge::{Grade, State};
+use super::play::{Ask, PlaySettings, Results, Trial};
 use super::report::report;
 use super::session::{self, Info, Outcome};
+use super::suggest::{self, Suggestion};
 use super::synth::{Mix, Sound};
 
 /// What the page remembers on this computer.
@@ -55,6 +61,27 @@ struct Calibrated {
     stats: Stats,
 }
 
+/// The run being played.
+struct Run {
+    info: Info,
+    /// Each pad's config, as a file.
+    files: Vec<(u8, String)>,
+    /// The re-press pulse in ms, if re-press is on.
+    pulse: Option<u8>,
+    /// The one pad the run is of, and its config.
+    pad: Option<(Pad, PadConfig)>,
+    notes: Arc<[Note]>,
+    bpm: f64,
+    trial: Option<Trying>,
+}
+
+/// An A/B run.
+struct Trying {
+    suggestion: Suggestion,
+    chart: ab::Chart,
+    switcher: Switcher,
+}
+
 #[derive(Default)]
 pub struct TesterPage {
     pub settings: TesterSettings,
@@ -63,8 +90,7 @@ pub struct TesterPage {
     /// There are simulated pads, so the autoplayer is offered.
     sim: bool,
     results: Option<Results>,
-    /// The run being played: what was asked, and each pad's config then.
-    run: Option<(Info, Vec<(u8, String)>)>,
+    run: Option<Run>,
     /// A finished calibration waiting to be used or dropped.
     result: Option<Calibrated>,
     /// The pad whose steps count, or every pad's.
@@ -94,10 +120,11 @@ impl TesterPage {
 
     pub fn stop(&mut self) {
         // A run's figures outlast it, however it ended.
+        let mut results = None;
         if let Some(engine) = &self.engine {
             let st = engine.state();
             if let Some(play) = &st.play
-                && let Some((info, pads)) = self.run.take()
+                && let Some(run) = self.run.take()
             {
                 let f = st.faults;
                 let outcome = Outcome {
@@ -114,25 +141,77 @@ impl TesterPage {
                     .and_then(|base| {
                         session::save(
                             &base,
-                            &info,
+                            &run.info,
                             &outcome,
-                            &pads,
+                            &run.files,
                             &play.judge,
                             &play.edges,
                             &play.readings,
                         )
                     });
-                self.results = Some(Results {
-                    judge: play.judge.clone(),
-                    faults: f,
-                    report: report(&play.judge, &play.edges),
-                    saved,
-                });
+                let report = report(&play.judge, &play.edges, run.pulse);
+                let suggestions = match &run.pad {
+                    Some((pad, config)) if run.trial.is_none() => {
+                        suggest::suggest(&report, &play.edges, &play.readings, pad.player(), config)
+                    }
+                    _ => Vec::new(),
+                };
+                results = Some((
+                    Results {
+                        judge: play.judge.clone(),
+                        faults: f,
+                        report,
+                        saved,
+                        notes: run.notes,
+                        bpm: run.bpm,
+                        suggestions,
+                        pad: run.pad.map(|p| p.0),
+                        trial: None,
+                    },
+                    run.trial,
+                    play.edges.clone(),
+                    run.pulse,
+                    outcome.complete,
+                ));
                 self.error = st.error.clone();
             }
         }
+        // The engine first: it holds the trial's sender.
         self.engine = None;
         self.calibrating = false;
+        if let Some((mut results, trying, edges, pulse, complete)) = results {
+            if let Some(mut t) = trying {
+                let failed = t.switcher.finish().err();
+                let side = |changed| {
+                    let judge = t.chart.side(&results.judge, changed);
+                    // Its own stretches of the run.
+                    let edges: Vec<Edge> = edges
+                        .iter()
+                        .copied()
+                        .filter(|e| {
+                            let after = t.chart.switches.iter().filter(|s| s.0 <= e.at).count();
+                            ab::BLOCKS[after] == changed
+                        })
+                        .collect();
+                    let missed = judge
+                        .notes
+                        .iter()
+                        .filter(|n| matches!(n.state, State::Judged(Grade::Miss, _)))
+                        .count();
+                    (report(&judge, &edges, pulse), missed)
+                };
+                let (a, b) = (side(false), side(true));
+                results.trial = Some(Trial {
+                    tried: t.suggestion,
+                    a: a.0,
+                    b: b.0,
+                    misses: (a.1, b.1),
+                    failed,
+                    complete,
+                });
+            }
+            self.results = Some(results);
+        }
     }
 
     fn start(&mut self, ctx: &egui::Context, calibrate: bool) {
@@ -158,15 +237,111 @@ impl TesterPage {
             .cloned()
             .collect();
         let files = chosen.iter().filter_map(session::pad_file).collect();
+        // Suggestions are about one pad.
+        let one = match chosen.as_slice() {
+            [pad] => pad.config().map(|c| (pad.clone(), c)),
+            _ => None,
+        };
+        // With more than one pad's steps counting, the longest pulse.
+        let pulse = chosen
+            .iter()
+            .filter_map(Pad::config)
+            .filter(|c| c.settings.repress)
+            .map(|c| c.settings.repress_pulse_ms)
+            .max();
         let setup = s
             .play
             .setup(s.bpm, offset, self.pad.clone(), self.sim, chosen);
         let info = s
             .play
             .info(s.bpm, offset, s.visual_offset, device, self.sim);
-        self.run = Some((info, files));
+        self.run = Some(Run {
+            info,
+            files,
+            pulse,
+            pad: one,
+            notes: Arc::clone(&setup.notes),
+            bpm: s.bpm,
+            trial: None,
+        });
         self.results = None;
         self.launch(ctx, self.settings.sound, Some(setup), false);
+    }
+
+    /// The last run's chart again, with and without a suggested change.
+    fn start_trial(
+        &mut self,
+        ctx: &egui::Context,
+        device: &DeviceDesc,
+        last: &Results,
+        suggestion: Suggestion,
+    ) {
+        self.stop();
+        let Some(pad) = last.pad.clone() else {
+            return;
+        };
+        // Anything still waiting is saved first, so it can't land mid-trial.
+        if let Err(e) = pad.flush_config() {
+            self.error = Some(format!("can't save the pad's config first: {e}"));
+            return;
+        }
+        let Some(original) = pad.config() else {
+            self.error = Some("the pad's config isn't known".into());
+            return;
+        };
+        let mut changed = original;
+        suggestion.change.apply(&mut changed);
+        let chart = ab::chart(&last.notes, last.bpm);
+        let switcher = match Switcher::new(pad.clone(), original, changed) {
+            Ok(s) => s,
+            Err(e) => {
+                self.error = Some(e);
+                return;
+            }
+        };
+        self.settings.bpm = last.bpm;
+        let offset = self.offset(device);
+        let s = &mut self.settings;
+        let notes: Arc<[Note]> = chart.notes.clone().into();
+        let setup = PlaySetup {
+            autoplay: s.play.autoplayed(&notes, last.bpm, self.sim),
+            notes: Arc::clone(&notes),
+            windows: last.judge.windows,
+            offset_ms: offset,
+            pad: pad.usb_serial().map(str::to_owned),
+            assist_tick: false,
+            sensors: vec![pad.clone()],
+            switches: chart.switches.clone(),
+            switch: Some(switcher.sender()),
+        };
+        let mut info = s
+            .play
+            .info(last.bpm, offset, s.visual_offset, device, self.sim);
+        info.trial = Some(suggestion.what.clone());
+        // Either side may pulse; the change may be what turns re-press on.
+        let pulse = changed
+            .settings
+            .repress
+            .then_some(changed.settings.repress_pulse_ms);
+        self.run = Some(Run {
+            info,
+            files: session::pad_file(&pad).into_iter().collect(),
+            pulse,
+            pad: Some((pad, original)),
+            notes,
+            bpm: last.bpm,
+            trial: Some(Trying {
+                suggestion,
+                chart,
+                switcher,
+            }),
+        });
+        self.results = None;
+        self.launch(ctx, self.settings.sound, Some(setup), false);
+        if self.engine.is_none() {
+            // Dropping the switcher puts the config back.
+            self.run = None;
+        }
     }
 
     fn launch(
@@ -223,17 +398,49 @@ impl TesterPage {
             .results
             .take()
             .filter(|_| self.settings.playing && self.engine.is_none());
+        let mut ask = None;
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| self.below(ui, &device, pads));
             if let Some(results) = &results {
                 ui.add_space(40.0);
-                ui.vertical(|ui| results.show(ui));
+                // Stacked inside: a scroll area takes its parent's direction,
+                // which here is a row.
+                egui::ScrollArea::both()
+                    .id_salt("results")
+                    .show(ui, |ui| ui.vertical(|ui| ask = results.show(ui)));
             }
         });
+        match (ask, &results) {
+            (Some(Ask::Try(s)), Some(last)) => {
+                self.start_trial(ui.ctx(), &device, last, s);
+                if self.engine.is_some() {
+                    return;
+                }
+            }
+            (Some(Ask::Keep(s)), Some(last)) => self.keep(&s, last.pad.as_ref()),
+            _ => {}
+        }
         // Kept, unless a new run has just begun.
         if self.engine.is_none() || !self.settings.playing {
             self.results = self.results.take().or(results);
         }
+    }
+
+    /// Makes a suggested change for good.
+    fn keep(&mut self, suggestion: &Suggestion, pad: Option<&Pad>) {
+        let Some((pad, mut config)) = pad.and_then(|p| Some((p, p.config()?))) else {
+            self.error = Some("the pad isn't there".into());
+            return;
+        };
+        let was = config;
+        suggestion.change.apply(&mut config);
+        self.error = if config == was {
+            Some(format!("Already so: {}.", suggestion.what))
+        } else {
+            pad.queue_config(&config)
+                .err()
+                .map(|e| format!("not changed: {e}"))
+        };
     }
 
     /// The chart's settings, the offsets and the loop.

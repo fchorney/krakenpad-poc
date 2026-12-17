@@ -6,6 +6,8 @@
 //! Parts are adapted from DeadSync (GPL-3.0), commit `bacdc3e37`; each file
 //! says which.
 
+#[cfg(target_os = "macos")]
+pub mod ab;
 pub mod audio;
 pub mod autoplay;
 pub mod beats;
@@ -19,6 +21,8 @@ pub mod report;
 pub mod rng;
 #[cfg(target_os = "macos")]
 pub mod session;
+#[cfg(target_os = "macos")]
+pub mod suggest;
 pub mod synth;
 pub mod timing_test;
 

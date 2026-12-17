@@ -153,6 +153,8 @@ impl eframe::App for App {
 
     /// An edit queued in the last second would otherwise be lost.
     fn on_exit(&mut self) {
+        // Puts back the config of an A/B run.
+        self.tester.stop();
         if let Ok(sdk) = &self.sdk {
             save_pending(sdk);
         }

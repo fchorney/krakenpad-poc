@@ -58,6 +58,8 @@ pub struct Info {
     pub wireless: bool,
     /// The autoplayer stepped, not a player.
     pub autoplay: bool,
+    /// The change an A/B run tried: the chart four times, A B A B.
+    pub trial: Option<String>,
 }
 
 /// How it went.

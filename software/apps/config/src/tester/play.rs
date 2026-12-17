@@ -17,6 +17,7 @@ use super::padview;
 use super::patterns::{Pattern, Side, Spec, generate};
 use super::report::{BINS, QUICK_MS, Report};
 use super::session::Info;
+use super::suggest::{self, Suggestion};
 use crate::overview::NAMES;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -139,8 +140,7 @@ impl PlaySettings {
             seed: self.seed,
         })
         .into();
-        let autoplay = (sim && self.autoplay)
-            .then(|| autoplay::play(&notes, bpm, self.auto_late, self.auto_spread, self.seed));
+        let autoplay = self.autoplayed(&notes, bpm, sim);
         PlaySetup {
             notes,
             windows: Windows::of(self.preset, self.custom),
@@ -149,7 +149,15 @@ impl PlaySettings {
             assist_tick: self.assist_tick,
             autoplay,
             sensors,
+            switches: Vec::new(),
+            switch: None,
         }
+    }
+
+    /// The autoplayer's steps for `notes`, if it is to play.
+    pub fn autoplayed(&self, notes: &[Note], bpm: f64, sim: bool) -> Option<Vec<autoplay::Edge>> {
+        (sim && self.autoplay)
+            .then(|| autoplay::play(notes, bpm, self.auto_late, self.auto_spread, self.seed))
     }
 
     /// What a session says was asked for, once [`Self::setup`] has been made.
@@ -192,6 +200,7 @@ impl PlaySettings {
             output_latency_ms: device.latency_ms,
             wireless: device.wireless,
             autoplay: sim && self.autoplay,
+            trial: None,
         }
     }
 
@@ -398,10 +407,36 @@ pub struct Results {
     pub report: Report,
     /// The session's folder, or why it wasn't written.
     pub saved: Result<PathBuf, String>,
+    /// The chart and tempo, to play again.
+    pub notes: Arc<[Note]>,
+    pub bpm: f64,
+    /// What the run argues for, for the one pad it was of.
+    pub suggestions: Vec<Suggestion>,
+    /// The pad those are for.
+    pub pad: Option<Pad>,
+    /// A and B of a trial, and what was being tried.
+    pub trial: Option<Trial>,
+}
+
+/// What an A/B trial found.
+pub struct Trial {
+    pub tried: Suggestion,
+    pub a: Report,
+    pub b: Report,
+    pub misses: (usize, usize),
+    /// Why the comparison can't be trusted, if so.
+    pub failed: Option<String>,
+    pub complete: bool,
+}
+
+/// What was asked for on the results.
+pub enum Ask {
+    Try(Suggestion),
+    Keep(Suggestion),
 }
 
 impl Results {
-    pub fn show(&self, ui: &mut egui::Ui) {
+    pub fn show(&self, ui: &mut egui::Ui) -> Option<Ask> {
         let j = &self.judge;
         ui.strong("Last run");
         egui::Grid::new("results").num_columns(2).show(ui, |ui| {
@@ -430,7 +465,13 @@ impl Results {
                 format!("mean {:+.1} ms, spread (sd) {:.1} ms", s.mean, s.sd),
             );
         });
-        self.diagnosis(ui);
+        let ask = match &self.trial {
+            Some(trial) => trial.show(ui),
+            None => {
+                self.diagnosis(ui);
+                self.suggested(ui)
+            }
+        };
         faults(ui, self.faults);
         match &self.saved {
             Ok(dir) => {
@@ -447,6 +488,42 @@ impl Results {
                 ui.colored_label(ui.visuals().error_fg_color, format!("Not saved: {e}"));
             }
         }
+        ask
+    }
+
+    fn suggested(&self, ui: &mut egui::Ui) -> Option<Ask> {
+        ui.add_space(10.0);
+        ui.strong("Suggestions");
+        if let Some(note) = suggest::offset_note(&self.report) {
+            ui.label(note);
+        }
+        if self.pad.is_none() {
+            ui.weak("Choose one pad to get suggestions.");
+            return None;
+        }
+        if self.suggestions.is_empty() {
+            ui.label("No config change suggested.");
+        }
+        let mut ask = None;
+        for s in &self.suggestions {
+            ui.label(RichText::new(&s.what).strong());
+            ui.label(&s.why);
+            ui.horizontal(|ui| {
+                if ui.button("Try it (A/B)").clicked() {
+                    ask = Some(Ask::Try(s.clone()));
+                }
+                if ui.button("Keep it").clicked() {
+                    ask = Some(Ask::Keep(s.clone()));
+                }
+            });
+        }
+        if !self.suggestions.is_empty() {
+            ui.weak(
+                "A/B plays this chart four times, A B A B, with the change on in B. \
+                 Nothing is saved.",
+            );
+        }
+        ask
     }
 
     /// Each arrow's timing, then what looks wrong.
@@ -495,18 +572,87 @@ impl Results {
         );
         finding(
             ui,
-            "Presses nothing asked for",
-            r.ghosts.iter().map(|g| g.0),
+            "Footswitch re-press fired",
+            r.repressed.iter().map(|q| q.0),
+        );
+        finding(
+            ui,
+            "Re-press fired where no note asked",
+            r.repressed.iter().filter(|q| q.2).map(|q| q.0),
         );
         finding(ui, "Holds dropped", r.dropped_holds.iter().map(|h| h.0));
         if f.merged.is_empty()
             && f.late.is_empty()
             && r.quick.is_empty()
-            && r.ghosts.is_empty()
+            && r.repressed.is_empty()
             && r.dropped_holds.is_empty()
         {
             ui.label("Nothing.");
         }
+        if !r.ghosts.is_empty() {
+            ui.weak(format!(
+                "Extra steps, not counted against you: {}.",
+                r.ghosts.len()
+            ));
+        }
+    }
+}
+
+impl Trial {
+    fn show(&self, ui: &mut egui::Ui) -> Option<Ask> {
+        ui.add_space(10.0);
+        ui.strong(format!("A/B: {}", self.tried.what));
+        if let Some(e) = &self.failed {
+            ui.colored_label(ui.visuals().error_fg_color, format!("Don't compare: {e}."));
+        }
+        if !self.complete {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                "Stopped early, so A and B didn't get the same notes.",
+            );
+        }
+        let (a, b) = (&self.a, &self.b);
+        egui::Grid::new("trial").num_columns(3).show(ui, |ui| {
+            let mut row = |name: &str, a: String, b: String| {
+                ui.label(name);
+                ui.label(a);
+                ui.label(b);
+                ui.end_row();
+            };
+            row("", "A: as it was".into(), "B: changed".into());
+            row(
+                "Missed",
+                self.misses.0.to_string(),
+                self.misses.1.to_string(),
+            );
+            let count = |r: &Report| {
+                let f = &r.footswitches;
+                [
+                    format!("{} of {}", f.merged.len(), f.pairs),
+                    f.late.len().to_string(),
+                    r.quick.len().to_string(),
+                    r.repressed.iter().filter(|x| x.2).count().to_string(),
+                    r.ghosts.len().to_string(),
+                    format!("{:+.1} ms", r.timing.mean),
+                    format!("{:.1} ms", r.timing.sd),
+                ]
+            };
+            let names = [
+                "Footswitches merged",
+                "Footswitches late",
+                "Quick re-presses",
+                "Unasked re-presses",
+                "Extra steps",
+                "Mean",
+                "Spread (sd)",
+            ];
+            for ((name, a), b) in names.into_iter().zip(count(a)).zip(count(b)) {
+                row(name, a, b);
+            }
+        });
+        ui.button("Keep the change")
+            .clicked()
+            .then(|| Ask::Keep(self.tried.clone()))
     }
 }
 
