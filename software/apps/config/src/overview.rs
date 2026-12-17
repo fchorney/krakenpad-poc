@@ -2,7 +2,9 @@
 //! and its panels.
 
 use eframe::egui::{self, Align2, Color32, FontId, RichText, Sense, Stroke, StrokeKind, Vec2};
-use krakenpad::{ConfigState, NUM_PANELS, Pad, PadSnapshot, PadStatus, Termination, UsbSpeed};
+use krakenpad::{
+    ConfigState, NUM_PANELS, Pad, PadConfig, PadSnapshot, PadStatus, Termination, UsbSpeed,
+};
 
 use crate::worker::Shared;
 
@@ -26,6 +28,7 @@ pub fn show(ui: &mut egui::Ui, pads: &[Pad], shared: &Shared) {
             card(
                 ui,
                 &snap,
+                pad.config().as_ref(),
                 pad.config_pending(),
                 shared.status.get(&snap.player),
                 shared.errors.get(&snap.player),
@@ -49,6 +52,7 @@ pub fn show(ui: &mut egui::Ui, pads: &[Pad], shared: &Shared) {
 fn card(
     ui: &mut egui::Ui,
     s: &PadSnapshot,
+    config: Option<&PadConfig>,
     saving: bool,
     status: Option<&PadStatus>,
     error: Option<&String>,
@@ -57,13 +61,14 @@ fn card(
         .inner_margin(12.0)
         .show(ui, |ui| {
             // Top-down inside the frame: it would inherit the wrapping row.
-            ui.vertical(|ui| card_body(ui, s, saving, status, error));
+            ui.vertical(|ui| card_body(ui, s, config, saving, status, error));
         });
 }
 
 fn card_body(
     ui: &mut egui::Ui,
     s: &PadSnapshot,
+    config: Option<&PadConfig>,
     saving: bool,
     status: Option<&PadStatus>,
     error: Option<&String>,
@@ -110,8 +115,26 @@ fn card_body(
     );
 
     ui.add_space(6.0);
-    panel_grid(ui, s, status);
+    panel_grid(ui, s, config, status);
     ui.add_space(6.0);
+
+    // Or a panel that stays dark underfoot looks broken.
+    for (silent, why) in [
+        (Silent::Off, "sensors turned off"),
+        (Silent::NoSensors, "set to have no sensors"),
+    ] {
+        let which: Vec<&str> = (0..NUM_PANELS)
+            .filter(|&p| config.and_then(|c| silence(c, p)) == Some(silent))
+            .map(|p| NAMES[p])
+            .collect();
+        if !which.is_empty() {
+            let text = format!("Won't press, {why}: {}", which.join(" "));
+            match silent {
+                Silent::Off => ui.colored_label(warn, text),
+                Silent::NoSensors => ui.weak(text),
+            };
+        }
+    }
 
     let missing: Vec<&str> = (0..NUM_PANELS)
         .filter(|&p| !s.panels[p].present)
@@ -173,10 +196,35 @@ fn card_body(
     }
 }
 
+/// Why a panel can never register a press.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Silent {
+    /// No channel has a sensor, per the config.
+    NoSensors,
+    /// It has sensors, and every one is turned off.
+    Off,
+}
+
+fn silence(config: &PadConfig, panel: usize) -> Option<Silent> {
+    let channels = &config.panels[panel].channels;
+    if channels.iter().any(|c| c.detects_presses()) {
+        None
+    } else if channels.iter().any(|c| c.populated) {
+        Some(Silent::Off)
+    } else {
+        Some(Silent::NoSensors)
+    }
+}
+
 /// The 3×3 panels: lit while pressed, dimmed while not answering, outlined in
 /// the warning colour if the panel's config doesn't match the master's.
 /// Hovering one shows its details.
-fn panel_grid(ui: &mut egui::Ui, s: &PadSnapshot, status: Option<&PadStatus>) {
+fn panel_grid(
+    ui: &mut egui::Ui,
+    s: &PadSnapshot,
+    config: Option<&PadConfig>,
+    status: Option<&PadStatus>,
+) {
     let side = 3.0 * CELL + 2.0 * GAP;
     let (grid, _) = ui.allocate_exact_size(Vec2::splat(side), Sense::hover());
     let v = ui.visuals().clone();
@@ -187,13 +235,16 @@ fn panel_grid(ui: &mut egui::Ui, s: &PadSnapshot, status: Option<&PadStatus>) {
         let panel = &s.panels[p];
         let detail = status.map(|st| st.panels[p]);
         let pressed = panel.present && panel.sample.is_some_and(|x| x.pressed != 0);
-        let config = detail.map(|d| d.config_state).or(panel.config_state);
-        let config_ok = matches!(config, None | Some(ConfigState::Matches));
+        let state = detail.map(|d| d.config_state).or(panel.config_state);
+        let config_ok = matches!(state, None | Some(ConfigState::Matches));
+        let silent = config.and_then(|c| silence(c, p));
 
         let (fill, text) = if !panel.present {
             (Color32::TRANSPARENT, v.weak_text_color())
         } else if pressed {
             (v.selection.bg_fill, v.strong_text_color())
+        } else if silent.is_some() {
+            (v.faint_bg_color, v.weak_text_color())
         } else {
             (v.widgets.inactive.bg_fill, v.text_color())
         };
@@ -214,6 +265,21 @@ fn panel_grid(ui: &mut egui::Ui, s: &PadSnapshot, status: Option<&PadStatus>) {
             FontId::proportional(16.0),
             text,
         );
+        if let Some(silent) = silent {
+            painter.text(
+                rect.center_bottom() + Vec2::new(0.0, -5.0),
+                Align2::CENTER_BOTTOM,
+                match silent {
+                    Silent::Off => "off",
+                    Silent::NoSensors => "no sensor",
+                },
+                FontId::proportional(11.0),
+                match silent {
+                    Silent::Off => v.warn_fg_color,
+                    Silent::NoSensors => v.weak_text_color(),
+                },
+            );
+        }
         if detail.and_then(|d| d.terminated) == Some(true) {
             painter.text(
                 rect.right_bottom() + Vec2::new(-5.0, -3.0),
@@ -232,6 +298,14 @@ fn panel_grid(ui: &mut egui::Ui, s: &PadSnapshot, status: Option<&PadStatus>) {
             } else {
                 "Not answering the master"
             });
+            if let Some(c) = config {
+                let channels = &c.panels[p].channels;
+                ui.label(format!(
+                    "Sensors: {} of 4 on, {} fitted",
+                    channels.iter().filter(|c| c.detects_presses()).count(),
+                    channels.iter().filter(|c| c.populated).count(),
+                ));
+            }
             if let Some(d) = detail {
                 if let Some(age) = d.last_reply {
                     ui.label(format!("Last reply {} ms ago", age.as_millis()));
@@ -262,5 +336,26 @@ fn config_text(c: ConfigState) -> String {
         ConfigState::NotConfigured => "not sent yet since the panel booted".into(),
         ConfigState::Absent => "panel absent".into(),
         ConfigState::Other(c) => format!("state code {c}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panel_is_silent_only_with_nothing_that_can_press() {
+        let mut config = PadConfig::default();
+        assert_eq!(silence(&config, 4), None);
+        for c in &mut config.panels[4].channels {
+            c.enabled = false;
+        }
+        assert_eq!(silence(&config, 4), Some(Silent::Off));
+        config.panels[4].channels[0].enabled = true;
+        assert_eq!(silence(&config, 4), None);
+        for c in &mut config.panels[4].channels {
+            c.populated = false;
+        }
+        assert_eq!(silence(&config, 4), Some(Silent::NoSensors));
     }
 }

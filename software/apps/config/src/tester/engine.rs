@@ -13,13 +13,13 @@ use eframe::egui;
 use krakenpad::Pad;
 
 use super::audio::SongClock;
-use super::audio::coreaudio::{Device, Output};
+use super::audio::backend::{Device, Output};
 use super::autoplay::Edge;
 use super::beats::{Grid, Tap};
 use super::chart::{Kind, Note, ROWS_PER_BEAT};
 use super::clock;
 use super::input::Event;
-use super::input::iohid::Reader;
+use super::input::backend::Reader;
 use super::judge::{Judge, Windows};
 use super::session::Reading;
 use super::synth::{Mix, Synth};

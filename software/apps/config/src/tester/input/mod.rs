@@ -4,8 +4,16 @@
 //! (`docs/USB_PROTOCOL.md`). The sequence counts changes of the panels, and
 //! an unchanged report repeats every 10 ms.
 
+#[cfg(target_os = "linux")]
+pub mod evdev;
 #[cfg(target_os = "macos")]
 pub mod iohid;
+
+/// This platform's reader.
+#[cfg(target_os = "linux")]
+pub use self::evdev as backend;
+#[cfg(target_os = "macos")]
+pub use self::iohid as backend;
 
 /// One report from a pad.
 #[derive(Clone, Debug)]
@@ -28,7 +36,9 @@ pub enum Event {
     Report(Report),
 }
 
-/// The panels and sequence number of a joystick report.
+/// The panels and sequence number of a joystick report. evdev takes the
+/// report apart itself, so only the other platforms need this.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub fn decode(report: &[u8]) -> Option<(u16, u8)> {
     match *report {
         [1, low, high, seq] => Some(((u16::from(low) | u16::from(high) << 8) & 0x1FF, seq)),

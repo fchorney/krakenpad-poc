@@ -1,24 +1,24 @@
 //! `--timing-test [seconds]`: measures the audio clock and the pad's report
 //! timing on this computer, with a click twice a second.
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn run(_seconds: u64) -> Result<(), String> {
-    Err("the timing test is built for macOS only so far".into())
+    Err("the timing test is built for macOS and Linux only".into())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use mac::run;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod mac {
     use std::collections::BTreeMap;
     use std::f32::consts::TAU;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    use crate::tester::audio::coreaudio::Output;
+    use crate::tester::audio::backend::Output;
     use crate::tester::audio::{Render, SongClock};
-    use crate::tester::input::iohid::Reader;
+    use crate::tester::input::backend::Reader;
     use crate::tester::input::{Event, Report};
 
     /// The pad's repeat of an unchanged report.
@@ -103,7 +103,7 @@ mod mac {
 
     pub fn run(seconds: u64) -> Result<(), String> {
         let input = Reader::start()?;
-        let device = crate::tester::audio::coreaudio::Device::default_output()?;
+        let device = crate::tester::audio::backend::Device::default_output()?;
         let mut output = Output::start(Click {
             rate: device.sample_rate,
         })?;

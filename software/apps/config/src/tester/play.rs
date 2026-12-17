@@ -77,6 +77,13 @@ impl Default for PlaySettings {
     }
 }
 
+/// Opens a folder in the desktop's own file browser.
+const OPEN: &str = if cfg!(target_os = "macos") {
+    "open"
+} else {
+    "xdg-open"
+};
+
 const GALLOP_EVERY: [(u32, &str); 6] = [
     (24, "½ beat"),
     (48, "1 beat"),
@@ -478,7 +485,7 @@ impl Results {
                 ui.horizontal(|ui| {
                     ui.weak(format!("Saved to {}", dir.display()));
                     if ui.button("Show folder").clicked()
-                        && let Err(e) = std::process::Command::new("open").arg(dir).spawn()
+                        && let Err(e) = std::process::Command::new(OPEN).arg(dir).spawn()
                     {
                         eprintln!("can't open {}: {e}", dir.display());
                     }

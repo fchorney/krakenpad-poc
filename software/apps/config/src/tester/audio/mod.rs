@@ -6,8 +6,16 @@
 
 use std::collections::VecDeque;
 
+#[cfg(target_os = "linux")]
+pub mod alsa;
 #[cfg(target_os = "macos")]
 pub mod coreaudio;
+
+/// This platform's output.
+#[cfg(target_os = "linux")]
+pub use self::alsa as backend;
+#[cfg(target_os = "macos")]
+pub use self::coreaudio as backend;
 
 /// Fills the output. Runs on the audio thread: it must not allocate, lock or
 /// do I/O.

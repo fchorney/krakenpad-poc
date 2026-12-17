@@ -6,7 +6,7 @@
 //! Parts are adapted from DeadSync (GPL-3.0), commit `bacdc3e37`; each file
 //! says which.
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub mod ab;
 pub mod audio;
 pub mod autoplay;
@@ -16,29 +16,29 @@ pub mod clock;
 pub mod input;
 pub mod judge;
 pub mod patterns;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub mod report;
 pub mod rng;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub mod session;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub mod suggest;
 pub mod synth;
 pub mod timing_test;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub mod engine;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod notefield;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod padview;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub mod page;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod play;
 
 /// The page where the audio and input backends aren't built yet.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub mod page {
     #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
     pub struct TesterSettings {}
@@ -61,7 +61,7 @@ pub mod page {
 
         pub fn show(&mut self, ui: &mut eframe::egui::Ui, _pads: &[krakenpad::Pad]) {
             ui.heading("Tester");
-            ui.label("The tester is built for macOS only so far.");
+            ui.label("The tester is built for macOS and Linux only.");
         }
     }
 }

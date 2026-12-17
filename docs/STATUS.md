@@ -285,6 +285,17 @@ DeadSync integration (the user, 2026-10-23): `docs/TIMESTAMPED_INPUT.md`.
   master, so the dancebox's copy needs updating. **To do, on the pad:**
   underglow colour, byte order and re-send after a 12 V cycle; a scope on its
   data line; the correction and patterns; presses with the underglow running.
+  **The user, 2026-12-16: lights can be recorded as correct** (which of these
+  were looked at one by one isn't recorded).
+- **Tester on Linux, built 2026-12-16** (ALSA output, evdev input;
+  `docs/TESTER.md` → "Linux"). On the dancebox it builds, tests pass, the audio
+  clock holds (10.6 µs sd, no skips) and the pad is found. **The user tried it
+  there the same day: everything tried seemed to work except the file dialog**
+  (no portal or `zenity` on the box). The app now says so. **`zenity` installed there
+  (needed `pacman -Syu`: the box's package list was stale); the dialog opens
+  and searches (the user). Not yet done: choosing a real firmware file with it.**
+- **Config app: the Overview marks panels that can't press** (no sensor, or all
+  turned off), built 2026-12-16, checked in the simulator only.
 - **Config app: sensor On / Off now travels with presets and config files**
   (built 2026-12-16). Presets with On / Off and timing tried on the pad the same
   day: "seem to work great" (the user). Saving and loading config files worked too (the user).

@@ -212,6 +212,24 @@ afterwards).
 - **Later rules (ideas, 2026-12-16):** an arrow often missed or late → make it
   more sensitive (the user's example); debounce changes.
 
+## Linux (built 2026-12-16, for the dancebox)
+
+- **Audio** (`audio/alsa.rs`): the default card's hardware device (`plughw`,
+  falling back to `default` if it is held), 48 kHz, 240-frame period, two
+  buffered. No sound server: the dancebox has none. Latency is reported as the
+  10 ms buffer; what the codec adds isn't known, so **calibrate on each
+  computer**.
+- **Input** (`input/evdev.rs`): joystick buttons with the kernel's
+  `CLOCK_MONOTONIC` times. evdev passes changes only, so the timing test has no
+  10 ms repeat figures there, and "pad changes missed" counts the kernel's
+  `SYN_DROPPED`, not the pad's sequence numbers.
+- The user needs the `pads` group's udev rules (the dancebox has them).
+- **Measured on the dancebox 2026-12-16** (HDA Intel PCH analog, 20 s): buffer
+  time error sd 10.6 µs, p99 20.4 µs; rate +11.3 ppm; no skips, jumps or lost
+  times. **Tried by the user the same day:** what they tried seemed to work
+  (which parts, and any calibration figures, aren't recorded).
+- Run from the dancebox's console: `cage -- <path>/krakenpad-config`.
+
 ## What the first real runs show (measured 2026-12-16)
 
 The user's runs on P2, MacBook speakers, 141–165 BPM; the complete ones with

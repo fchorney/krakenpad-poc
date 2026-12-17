@@ -15,6 +15,19 @@ use serde::{Deserialize, Serialize};
 use crate::groups::{self, CHANNEL_NAMES, Group, Sensors};
 use crate::overview::NAMES;
 
+/// What to say when a file dialog gave nothing back, if this computer may not
+/// be able to show one at all: on Linux it takes a desktop portal or zenity.
+/// A cancelled dialog looks the same, so it is put as a question.
+pub fn no_dialog_hint() -> Option<&'static str> {
+    let has_zenity = || {
+        std::env::var_os("PATH")
+            .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("zenity").is_file()))
+    };
+    (cfg!(target_os = "linux") && !has_zenity()).then_some(
+        "No file dialog appeared? This computer needs zenity installed (or a desktop portal).",
+    )
+}
+
 const FORMAT: &str = "krakenpad";
 /// Older versions aren't read: no pads exist outside development yet.
 const VERSION: u32 = 2;

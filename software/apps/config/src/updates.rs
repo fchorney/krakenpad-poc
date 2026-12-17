@@ -56,6 +56,8 @@ pub struct UpdatesPage {
     master: Option<File<MasterImage>>,
     dialog: Option<(mpsc::Receiver<Option<PathBuf>>, Kind)>,
     last_dir: Option<PathBuf>,
+    /// Said after a file dialog gave nothing, where one may not be possible.
+    dialog_hint: Option<&'static str>,
     choices: BTreeMap<u8, Choice>,
     /// Pads whose panel update is waiting for a yes.
     confirm: BTreeSet<u8>,
@@ -184,13 +186,18 @@ impl UpdatesPage {
         {
             let kind = *kind;
             self.dialog = None;
-            if let Some(path) = answer {
-                self.open(kind, path);
+            self.dialog_hint = None;
+            match answer {
+                Some(path) => self.open(kind, path),
+                None => self.dialog_hint = crate::files::no_dialog_hint(),
             }
         }
 
         ui.heading("Updates");
         ui.label("Update a master before its panels.");
+        if let Some(hint) = self.dialog_hint {
+            ui.colored_label(ui.visuals().warn_fg_color, hint);
+        }
         ui.add_space(8.0);
         self.chooser(ui, frame, Kind::Master);
         ui.add_space(6.0);

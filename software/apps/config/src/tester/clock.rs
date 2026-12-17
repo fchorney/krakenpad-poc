@@ -2,7 +2,8 @@
 //!
 //! On macOS it is `mach_absolute_time` in nanoseconds: CoreAudio stamps each
 //! callback with it and IOKit each HID report, so nothing has to be converted
-//! between clocks or calibrated against `Instant`.
+//! between clocks or calibrated against `Instant`. On Linux it is
+//! `CLOCK_MONOTONIC`, for ALSA and evdev alike.
 
 /// A `mach_absolute_time` value in nanoseconds.
 #[cfg(target_os = "macos")]
@@ -29,7 +30,19 @@ pub fn now() -> u64 {
     from_mach(unsafe { mach2::mach_time::mach_absolute_time() })
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Now, in nanoseconds on `CLOCK_MONOTONIC`, which ALSA and evdev stamp with.
+#[cfg(target_os = "linux")]
+pub fn now() -> u64 {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: writes into the local and keeps no pointer.
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &raw mut ts) };
+    ts.tv_sec as u64 * 1_000_000_000 + ts.tv_nsec as u64
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn now() -> u64 {
     use std::sync::LazyLock;
     use std::time::Instant;

@@ -414,6 +414,9 @@ impl PresetBar {
             return;
         };
         let Some(mut path) = picked else {
+            if let Some(hint) = files::no_dialog_hint() {
+                self.fail(hint);
+            }
             return;
         };
         // Not every system's dialog adds the extension.
