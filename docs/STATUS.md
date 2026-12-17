@@ -243,7 +243,8 @@ DeadSync integration (the user, 2026-10-23): `docs/TIMESTAMPED_INPUT.md`.
   footswitch diagnosis. No dip floor in it: USB doesn't carry it.
   **Tried on the pad by the user 2026-12-16: "seems to work well"** (which
   parts, and calibration's repeatability, aren't recorded). Gallops then got a
-  choosable gap (12th to 64th) and side of the beat.
+  choosable gap (12th to 64th), side of the beat (or alternating) and, for
+  16ths, a swing of a 64th either way; the user: "I think that's good for now".
   **NEXT: phase 5, suggester and A/B.** Its rules need runs from a real pad to
   tune.
 - **Config app, NEXT (the user, 2026-12-16), one session each:**
