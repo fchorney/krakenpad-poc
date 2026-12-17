@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::autoplay;
 use super::chart::{Lanes, Note};
+use super::devtime::Comparison;
 use super::engine::{self, DeviceDesc, Faults, PlaySetup, State};
 use super::judge::{Grade, Judge, Preset, Windows};
 use super::notefield::{self, grade_colour};
@@ -43,6 +44,10 @@ pub struct PlaySettings {
     custom: Windows,
     xmod: f32,
     assist_tick: bool,
+    /// Keep the pad's own step times beside the reports', for comparing.
+    pad_times: bool,
+    /// Judge by them.
+    judge_by_pad: bool,
     autoplay: bool,
     auto_late: f64,
     auto_spread: f64,
@@ -70,6 +75,8 @@ impl Default for PlaySettings {
             custom: Windows::default(),
             xmod: 1.5,
             assist_tick: false,
+            pad_times: true,
+            judge_by_pad: false,
             autoplay: true,
             auto_late: 10.0,
             auto_spread: 5.0,
@@ -158,7 +165,14 @@ impl PlaySettings {
             sensors,
             switches: Vec::new(),
             switch: None,
+            device: None,
+            by_device: false,
         }
+    }
+
+    /// Whether the pads' step times are to be kept, and whether they judge.
+    pub fn pad_clock(&self) -> (bool, bool) {
+        (self.pad_times || self.judge_by_pad, self.judge_by_pad)
     }
 
     /// The autoplayer's steps for `notes`, if it is to play.
@@ -208,6 +222,7 @@ impl PlaySettings {
             wireless: device.wireless,
             autoplay: sim && self.autoplay,
             trial: None,
+            step_clock: if self.judge_by_pad { "pad" } else { "report" }.to_owned(),
         }
     }
 
@@ -271,6 +286,19 @@ impl PlaySettings {
                 ui.checkbox(&mut self.holds, "Holds");
                 ui.checkbox(&mut self.mines, "Mines");
                 ui.checkbox(&mut self.assist_tick, "Assist tick");
+            });
+            ui.end_row();
+            ui.label("Step times");
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut self.pad_times, "Compare with the pad's clock")
+                    .on_hover_text(
+                        "The master stamps each press and release itself, and the \
+                         results show how much later the USB reports were.",
+                    );
+                ui.checkbox(&mut self.judge_by_pad, "Judge by it")
+                    .on_hover_text(
+                        "Time steps by the pad's stamp, not by when the report arrived.",
+                    );
             });
             ui.end_row();
             ui.label("Chart");
@@ -423,6 +451,10 @@ pub struct Results {
     pub pad: Option<Pad>,
     /// A and B of a trial, and what was being tried.
     pub trial: Option<Trial>,
+    /// The pad's own step times against the reports'.
+    pub pad_clock: Option<Comparison>,
+    /// Which of the two judged.
+    pub judged_by_pad: bool,
 }
 
 /// What an A/B trial found.
@@ -479,6 +511,7 @@ impl Results {
                 self.suggested(ui)
             }
         };
+        self.pad_clock(ui);
         faults(ui, self.faults);
         match &self.saved {
             Ok(dir) => {
@@ -496,6 +529,61 @@ impl Results {
             }
         }
         ask
+    }
+
+    /// The pad's clock against the reports'.
+    fn pad_clock(&self, ui: &mut egui::Ui) {
+        let Some(c) = &self.pad_clock else {
+            return;
+        };
+        ui.add_space(10.0);
+        ui.strong("Pad clock");
+        ui.label(if self.judged_by_pad {
+            "This run was judged by the pad's own step times."
+        } else {
+            "This run was judged by when the reports arrived."
+        });
+        if c.paired == 0 {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                "No step was seen both ways, so there is nothing to compare.",
+            );
+            return;
+        }
+        egui::Grid::new("pad-clock").num_columns(2).show(ui, |ui| {
+            let spread = |s: &super::devtime::Spread| {
+                format!(
+                    "median {:.2}, p95 {:.2}, max {:.2} ms (sd {:.2}, n {})",
+                    s.median, s.p95, s.max, s.sd, s.n
+                )
+            };
+            ui.label("Report after the step");
+            ui.label(spread(&c.report_delay));
+            ui.end_row();
+            ui.label("Vendor packet after");
+            ui.label(spread(&c.packet_delay));
+            ui.end_row();
+            for (i, q) in c.sync.iter().enumerate() {
+                ui.label(if c.sync.len() > 1 {
+                    format!("Clock match, pad {}", i + 1)
+                } else {
+                    "Clock match".to_owned()
+                });
+                ui.label(format!(
+                    "{} probes, best round trip {:.0} us, scatter {:.0} us, drift {:+.0} ppm",
+                    q.bursts, q.best_round_trip_us, q.residual_us, q.drift_ppm
+                ));
+                ui.end_row();
+            }
+        });
+        let loose = c.unmatched_reports + c.unmatched_pad;
+        if loose + c.lost as usize + c.resyncs > 0 {
+            ui.weak(format!(
+                "Not matched: {} report changes, {} pad edges. Lost by the master: {}. \
+                 Noticed late by the master: {}.",
+                c.unmatched_reports, c.unmatched_pad, c.lost, c.resyncs
+            ));
+        }
     }
 
     fn suggested(&self, ui: &mut egui::Ui) -> Option<Ask> {

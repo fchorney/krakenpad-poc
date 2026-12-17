@@ -18,6 +18,7 @@ use super::autoplay::Edge;
 use super::beats::{Grid, Tap};
 use super::chart::{Kind, Note, ROWS_PER_BEAT};
 use super::clock;
+use super::devtime::{self, Comparison, DeviceEdge, ReportEdge, Watcher};
 use super::input::Event;
 use super::input::backend::Reader;
 use super::judge::{Judge, Windows};
@@ -76,6 +77,10 @@ pub struct PlaySetup {
     /// they are sent.
     pub switches: Vec<(f64, bool)>,
     pub switch: Option<Sender<bool>>,
+    /// The pads' own step times, kept beside the reports'.
+    pub device: Option<Watcher>,
+    /// Judge by those, not by when the reports arrived.
+    pub by_device: bool,
 }
 
 /// A chart being played.
@@ -93,6 +98,9 @@ pub struct Play {
     switched: usize,
     /// Each pad's panels, of those that count.
     pads: HashMap<Arc<str>, u16>,
+    /// Every change the reports made, and every edge the pads stamped.
+    pub reported: Vec<ReportEdge>,
+    pub stamped: Vec<DeviceEdge>,
 }
 
 impl Play {
@@ -106,11 +114,42 @@ impl Play {
             next: 0,
             switched: 0,
             pads: HashMap::new(),
+            reported: Vec::new(),
+            stamped: Vec::new(),
         }
     }
 
+    /// The pads' step times against the reports', if the pads were asked for
+    /// them.
+    pub fn comparison(&self) -> Option<Comparison> {
+        let w = self.setup.device.as_ref()?;
+        Some(devtime::compare(
+            &self.reported,
+            &self.stamped,
+            w.lost(),
+            w.quality(),
+        ))
+    }
+
+    /// The pad stamped a step, `at` ms into the song.
+    fn stamped_step(&mut self, e: DeviceEdge, at: f64) {
+        if self.setup.autoplay.is_some()
+            || self.setup.pad.as_deref().is_some_and(|p| p != &*e.serial)
+        {
+            return;
+        }
+        if self.setup.by_device {
+            self.edge(Edge {
+                at,
+                panel: e.panel,
+                down: e.down,
+            });
+        }
+        self.stamped.push(e);
+    }
+
     /// A pad's panels as of `at` ms: what changed goes to the judge.
-    fn pad(&mut self, serial: &Arc<str>, mask: u16, at: f64) {
+    fn pad(&mut self, serial: &Arc<str>, mask: u16, at: f64, ns: u64) {
         if self.setup.autoplay.is_some()
             || self.setup.pad.as_deref().is_some_and(|p| p != &**serial)
         {
@@ -118,12 +157,20 @@ impl Play {
         }
         let held = |pads: &HashMap<Arc<str>, u16>| pads.values().fold(0, |a, m| a | m);
         let was = held(&self.pads);
-        self.pads.insert(Arc::clone(serial), mask);
+        let was_here = self.pads.insert(Arc::clone(serial), mask).unwrap_or(0);
         let now = held(&self.pads);
         for panel in 0..9 {
             let down = now >> panel & 1 != 0;
-            if down != (was >> panel & 1 != 0) {
+            if down != (was >> panel & 1 != 0) && !self.setup.by_device {
                 self.edge(Edge { at, panel, down });
+            }
+            if (mask ^ was_here) >> panel & 1 != 0 {
+                self.reported.push(ReportEdge {
+                    serial: Arc::clone(serial),
+                    at: ns,
+                    panel,
+                    down: mask >> panel & 1 != 0,
+                });
             }
         }
     }
@@ -363,7 +410,7 @@ fn run(
                 if let Some(at) = st.song_ms(r.at)
                     && let Some(play) = &mut st.play
                 {
-                    play.pad(&r.serial, r.mask, at);
+                    play.pad(&r.serial, r.mask, at, r.at);
                 }
                 if let Some((was, seq)) = pads.insert(Arc::clone(&r.serial), (r.mask, r.seq)) {
                     let step = r.seq.wrapping_sub(seq);
@@ -391,11 +438,26 @@ fn run(
                 if let Some(at) = st.song_ms(clock::now())
                     && let Some(play) = &mut st.play
                 {
-                    play.pad(&serial, 0, at);
+                    play.pad(&serial, 0, at, clock::now());
                 }
                 pads.remove(&serial);
             }
             Some(Event::Connected(_)) | None => {}
+        }
+        // The pads' own stamps, if asked for. Each is placed by the clock at
+        // its time, not now.
+        let stamped: Vec<DeviceEdge> = st
+            .play
+            .as_ref()
+            .and_then(|p| p.setup.device.as_ref())
+            .map(|w| w.edges.try_iter().collect())
+            .unwrap_or_default();
+        for e in stamped {
+            if let Some(at) = st.song_ms(e.at)
+                && let Some(play) = &mut st.play
+            {
+                play.stamped_step(e, at);
+            }
         }
         if let Some(now) = st.song_ms(clock::now())
             && let Some(play) = &mut st.play
@@ -493,6 +555,8 @@ mod tests {
             sensors: Vec::new(),
             switches: Vec::new(),
             switch: None,
+            device: None,
+            by_device: false,
         };
         let mix = Mix::new(Sound::Both, 0.0);
         let engine = Engine::start(180.0, mix, Some(setup), egui::Context::default()).unwrap();

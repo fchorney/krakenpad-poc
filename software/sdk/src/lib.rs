@@ -69,8 +69,8 @@ pub use master_update::{
     MasterImage, MasterImageError, MasterUpdateError, MasterUpdateStage, MasterUpdateStatus,
 };
 pub use messages::{
-    ClockProbe, ConfigState, DeviceInfo, FsrSample, LedFrame, LedMode, PadStatus, PanelStatus,
-    SelfTest, Termination, UsbSpeed,
+    ClockProbe, ConfigState, DeviceInfo, EdgeBatch, FsrSample, LedFrame, LedMode, PadStatus,
+    PanelStatus, PressEdge, SelfTest, Termination, UsbSpeed,
 };
 pub use pad::{Pad, PadSnapshot, PadStats, PanelSnapshot};
 pub use update::{

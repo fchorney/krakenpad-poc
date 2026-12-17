@@ -7,7 +7,7 @@
 //! dropped.
 
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -18,12 +18,12 @@ use crate::events::{Event, EventQueue};
 use crate::groups::{self, GROUPS_VERSION, SensorGroup};
 use crate::lights::{LIGHTS_VERSION, Lights, UNDERGLOW_GROUPS};
 use crate::messages::{
-    ClockProbe, ConfigState, DeviceInfo, FsrSample, LedFrame, LedMode, PadStatus, SelfTest,
-    parse_fsr_records,
+    ClockProbe, ConfigState, DeviceInfo, EdgeBatch, FsrSample, LedFrame, LedMode, PadStatus,
+    SelfTest, parse_edge_records, parse_fsr_records,
 };
 use crate::protocol::{
     self, Feed, IN_PACKET, KIND_CMD, KIND_EVENT, KIND_RESP, KIND_STREAM, Message, RESP_ERROR,
-    Reassembler, STREAM_FSR, cmd, evt, u32_at,
+    Reassembler, STREAM_EDGES, STREAM_FSR, cmd, evt, u32_at,
 };
 use crate::transport::Link;
 use crate::update::{BusFrame, UpdateSlot};
@@ -161,6 +161,9 @@ struct QueuedConfig {
     last_error: Option<Error>,
 }
 
+/// The clock that stamps a batch, and where batches go.
+type EdgeSink = (fn() -> u64, Sender<EdgeBatch>);
+
 struct Pending {
     txn: u8,
     tx: SyncSender<Result<Vec<u8>>>,
@@ -193,6 +196,8 @@ pub(crate) struct PadShared {
     stats: Counters,
     queued: Mutex<QueuedConfig>,
     queued_cv: Condvar,
+    /// Where press edges go, and the clock that stamps their arrival.
+    edges: Mutex<Option<EdgeSink>>,
     /// Held from taking a queued config until its write is answered, so
     /// writes reach the master in the order they were queued.
     write_lock: Mutex<()>,
@@ -231,6 +236,7 @@ impl PadShared {
             stats: Counters::default(),
             queued: Mutex::new(QueuedConfig::default()),
             queued_cv: Condvar::new(),
+            edges: Mutex::new(None),
             write_lock: Mutex::new(()),
             update: Mutex::new(UpdateSlot::default()),
             bus_frames: Mutex::new(None),
@@ -510,7 +516,32 @@ impl PadShared {
         }
     }
 
+    fn on_edges(&self, d: &[u8]) {
+        // Stamped before anything else, so it is as close to the read as it gets.
+        let sink = self.edges.lock().unwrap();
+        let Some((clock, tx)) = sink.as_ref() else {
+            return;
+        };
+        let received = clock();
+        match parse_edge_records(d) {
+            Some((lost, edges)) => {
+                let _ = tx.send(EdgeBatch {
+                    received,
+                    lost,
+                    edges,
+                });
+            }
+            None => {
+                self.stats.malformed.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+
     fn on_stream(&self, d: &[u8]) {
+        if d.first() == Some(&STREAM_EDGES) {
+            self.on_edges(d);
+            return;
+        }
         if d.first() != Some(&STREAM_FSR) {
             self.stats.malformed.fetch_add(1, Ordering::Relaxed);
             return;
@@ -1146,6 +1177,32 @@ impl Pad {
         match PadShared::status_byte(&r)? {
             0 => Ok(()),
             _ => Err(Error::Protocol("stream status")),
+        }
+    }
+
+    /// Press and release edges as the master's interrupt stamped them, for
+    /// timing steps by when they happened and not when the USB report arrived
+    /// (`docs/TIMESTAMPED_INPUT.md`). `clock` stamps each batch with its arrival
+    /// on the caller's own clock; the edges' own times are the master's µs
+    /// clock, matched to it with [`Pad::clock_probe`]. A second call replaces
+    /// the first's receiver. Stop with [`Pad::stop_edges`].
+    pub fn watch_edges(&self, clock: fn() -> u64) -> Result<Receiver<EdgeBatch>> {
+        let (tx, rx) = mpsc::channel();
+        *self.inner.edges.lock().unwrap() = Some((clock, tx));
+        let r = self.inner.command(cmd::EDGE_STREAM, &[1], TIMEOUT)?;
+        match PadShared::status_byte(&r)? {
+            0 => Ok(rx),
+            _ => Err(Error::Protocol("edge stream status")),
+        }
+    }
+
+    /// Ends [`Pad::watch_edges`].
+    pub fn stop_edges(&self) -> Result<()> {
+        *self.inner.edges.lock().unwrap() = None;
+        let r = self.inner.command(cmd::EDGE_STREAM, &[0], TIMEOUT)?;
+        match PadShared::status_byte(&r)? {
+            0 => Ok(()),
+            _ => Err(Error::Protocol("edge stream status")),
         }
     }
 

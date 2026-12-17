@@ -91,6 +91,8 @@ struct SimState {
     load: [[u16; NUM_CHANNELS]; NUM_PANELS],
     /// Bit n = channel n pressed, after hysteresis.
     pressed: [u8; NUM_PANELS],
+    /// Whether each panel's last edge was a press.
+    down: [bool; NUM_PANELS],
     noise: u32,
 }
 
@@ -134,6 +136,7 @@ impl Simulator {
             rest: [[0; NUM_CHANNELS]; NUM_PANELS],
             load: [[0; NUM_CHANNELS]; NUM_PANELS],
             pressed: [0; NUM_PANELS],
+            down: [false; NUM_PANELS],
             noise: 0x9E37_79B9 ^ (n as u32 + 1).wrapping_mul(0x85EB_CA6B),
         };
         // Rest readings in the ranges measured on rev 1 (`docs/BRINGUP_LOG.md`):
@@ -264,6 +267,11 @@ impl Shared {
                         };
                     }
                     m.stream(p as u8, raw, s.rest[p], s.pressed[p]);
+                    let down = s.pressed[p] != 0;
+                    if down != s.down[p] {
+                        s.down[p] = down;
+                        m.edge(p as u8, down);
+                    }
                 }
             });
         }
@@ -316,6 +324,26 @@ mod tests {
                 None => panic!("no pad connected"),
             }
         }
+    }
+
+    #[test]
+    fn edges_come_stamped_when_asked_for() {
+        let sim = Simulator::new();
+        sim.plug(SimPad::default());
+        let ctx = sim.context().unwrap();
+        let pad = ctx.pad(connected(&ctx)).unwrap();
+        let edges = pad.watch_edges(|| 7).unwrap();
+        sim.set_load(0, 4, [1000, 1000, 0, 0]);
+        let b = edges.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(b.received, 7);
+        assert_eq!(b.lost, 0);
+        assert_eq!((b.edges[0].panel, b.edges[0].down), (4, true));
+        sim.set_load(0, 4, [0; 4]);
+        let b = edges.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!((b.edges[0].panel, b.edges[0].down), (4, false));
+        pad.stop_edges().unwrap();
+        sim.set_load(0, 4, [1000, 1000, 0, 0]);
+        assert!(edges.recv_timeout(SAMPLE_INTERVAL * 6).is_err());
     }
 
     #[test]

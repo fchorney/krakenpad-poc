@@ -261,6 +261,30 @@ void usbpollTick() {
   }
 }
 
+// ── Timestamped press edges (docs/TIMESTAMPED_INPUT.md, protocol 6) ──────────
+// Each qualified press or release is stamped with micros() as the ISR is
+// entered, before the 10 us qualify wait, and queued here for loop() to send
+// as an edge stream. Nothing waits on the host: a full ring drops the newest
+// and counts it. Written only from the INT ISRs and hidTick (one NVIC
+// priority, so they never preempt each other), read only from loop().
+constexpr size_t   EDGE_RING = 64;
+constexpr uint8_t  EDGE_DOWN = 0x10, EDGE_RESYNC = 0x20;   // with the panel in bits 0-3
+volatile uint32_t  edge_t_us[EDGE_RING];
+volatile uint8_t   edge_info[EDGE_RING];
+volatile size_t    edge_head = 0, edge_tail = 0;
+volatile bool      edges_on = false;
+volatile uint32_t  edges_dropped = 0;       // ring full: lost before it was queued
+volatile uint32_t  edges_dropped_unsent = 0; // ... and not yet told to the host
+
+inline void edgeStamp(uint8_t panel, bool down, bool resync, uint32_t t_us) {
+  if (!edges_on) return;
+  size_t next = (edge_head + 1) % EDGE_RING;
+  if (next == edge_tail) { edges_dropped++; edges_dropped_unsent++; return; }
+  edge_t_us[edge_head] = t_us;
+  edge_info[edge_head] = panel | (down ? EDGE_DOWN : 0) | (resync ? EDGE_RESYNC : 0);
+  edge_head = next;
+}
+
 void hidSend() {
   if (usbpoll_state != UP_OFF) return;   // usbpoll owns the endpoint
   uint16_t m = hid_mask;
@@ -276,7 +300,7 @@ void hidSend() {
   }
 }
 
-inline void hidEdge(uint8_t panel) {
+inline void hidEdge(uint8_t panel, uint32_t t_us) {
   if (hid_hold) return;
   delayNanoseconds(INT_QUALIFY_NS);
   uint16_t bit = 1u << panel;
@@ -284,6 +308,7 @@ inline void hidEdge(uint8_t panel) {
   uint16_t m = low ? (hid_mask | bit) : (hid_mask & ~bit);
   if (m == hid_mask) { hid_glitches++; return; }
   hid_mask = m;
+  edgeStamp(panel, low, false, t_us);
   hidSend();
 }
 
@@ -296,7 +321,15 @@ void hidTick() {
     uint16_t diff = lines ^ hid_mask;
     uint16_t fix = diff & disagree;
     disagree = diff;
-    if (fix) { hid_mask ^= fix; hid_resyncs++; }
+    if (fix) {
+      hid_mask ^= fix;
+      hid_resyncs++;
+      // The host sees these changes in the next report, so it is told too,
+      // stamped now: the true edge time is unknown.
+      uint32_t t = micros();
+      for (uint8_t p = 0; p < NUM_PANELS; p++)
+        if (fix >> p & 1) edgeStamp(p, hid_mask >> p & 1, true, t);
+    }
   }
   if (usbpoll_state != UP_OFF) usbpollTick();
   if (hid_mask != hid_sent || ++hid_idle_ticks >= HID_HEARTBEAT_TICKS) hidSend();
@@ -331,7 +364,7 @@ void hidReport() {
 
 // attachInterrupt needs a plain function pointer per pin — no capture, so one
 // trampoline per panel rather than a single parameterized handler.
-#define INT_TRAMPOLINE(n) void intLineIsr##n() { pushEdge(n, INT_PINS[n]); hidEdge(n); }
+#define INT_TRAMPOLINE(n) void intLineIsr##n() { uint32_t t = micros(); pushEdge(n, INT_PINS[n]); hidEdge(n, t); }
 INT_TRAMPOLINE(0) INT_TRAMPOLINE(1) INT_TRAMPOLINE(2)
 INT_TRAMPOLINE(3) INT_TRAMPOLINE(4) INT_TRAMPOLINE(5)
 INT_TRAMPOLINE(6) INT_TRAMPOLINE(7) INT_TRAMPOLINE(8)
@@ -1729,8 +1762,9 @@ void passthroughService() {
 // fill up with stale ones.
 // 2: u16 length, OUT size by speed (2026-10-21); 3: tares in the FSR stream
 // (2026-10-22); 4: apply config and save config (2026-12-16); 5: light
-// settings and underglow frames (2026-12-16).
-constexpr uint8_t  VND_PROTOCOL = 5;
+// settings and underglow frames (2026-12-16); 6: timestamped press edges
+// (2026-12-17).
+constexpr uint8_t  VND_PROTOCOL = 6;
 constexpr uint8_t  VND_HEADER = 5;
 constexpr uint16_t VND_PACKET = RAWHID_TX_SIZE;     // IN: 64
 constexpr uint16_t VND_PAYLOAD = VND_PACKET - VND_HEADER;   // 59
@@ -1745,7 +1779,8 @@ constexpr uint8_t  CMD_DEVICE_INFO = 0x01, CMD_GET_CONFIG = 0x02, CMD_SET_CONFIG
                    CMD_PASSTHROUGH = 0x0D, CMD_BUS_FRAME = 0x0E, CMD_REBOOT_BOOTLOADER = 0x0F,
                    CMD_CLOCK_PROBE = 0x10, CMD_GET_GROUPS = 0x11, CMD_SET_GROUPS = 0x12,
                    CMD_APPLY_CONFIG = 0x13, CMD_SAVE_CONFIG = 0x14,
-                   CMD_GET_LIGHTS = 0x15, CMD_APPLY_LIGHTS = 0x16, CMD_SAVE_LIGHTS = 0x17;
+                   CMD_GET_LIGHTS = 0x15, CMD_APPLY_LIGHTS = 0x16, CMD_SAVE_LIGHTS = 0x17,
+                   CMD_EDGE_STREAM = 0x18;
 // The response to a command that can't be answered in its own format:
 // [RESP_ERROR, command code, reason].
 constexpr uint8_t  RESP_ERROR = 0x7F;
@@ -1753,6 +1788,9 @@ constexpr uint8_t  ERR_UNKNOWN = 1, ERR_LENGTH = 2, ERR_BUSY = 3, ERR_UNSUPPORTE
 constexpr uint8_t  EVT_PRESENCE = 0x81, EVT_CONFIG_RESULT = 0x82, EVT_CONFIG_RESET = 0x83,
                    EVT_BUS_FRAME = 0x84;
 constexpr uint8_t  STREAM_FSR = 0xC2;   // 0xC1 (raw only, 14-byte records) until protocol 3
+constexpr uint8_t  STREAM_EDGES = 0xC3;   // press edges: dropped u8, then 5-byte records
+constexpr uint8_t  EDGE_RECORD = 5;       // panel and flags u8, master us u32
+constexpr uint8_t  EDGE_MAX_RECORDS = (VND_PAYLOAD - 2) / EDGE_RECORD;   // 11
 constexpr uint8_t  STREAM_RECORD = 5 + KP_F_LEN_V2;   // panel u8, master us u32, then the 'f' payload (17; no floor yet)
 constexpr uint8_t  STREAM_MAX_RECORDS = (VND_PAYLOAD - 1) / STREAM_RECORD;   // 2
 
@@ -1773,6 +1811,7 @@ bool     vnd_host = false;         // a command has arrived since USB configured
 bool     vnd_stream_on = false;
 uint8_t  vnd_stream_msg[1 + STREAM_MAX_RECORDS * STREAM_RECORD];
 uint8_t  vnd_stream_n = 0;         // records waiting in vnd_stream_msg
+bool     vnd_stream_edges = false; // the edge stream (0xC3) is on
 bool     vnd_passthrough = false;
 uint32_t vnd_pt_last_ms = 0;
 // What one USB passthrough session heard, printed when it ends. Added
@@ -1864,6 +1903,32 @@ void vndStreamRecord(uint8_t addr, uint32_t t_us, const uint8_t *f) {
   vndStreamFlush();
 }
 
+// Queued edges go out as soon as the queue has room: unlike telemetry they are
+// not dropped to keep the queue short, only when the ring itself overflows.
+void vndEdgeFlush() {
+  if (!vnd_host || !vnd_stream_edges) return;
+  while (edge_tail != edge_head || edges_dropped_unsent) {
+    vndPump();
+    if (vnd_txq_count > VND_TXQ / 2) return;
+    uint8_t m[2 + EDGE_MAX_RECORDS * EDGE_RECORD];
+    uint32_t lost = edges_dropped_unsent;
+    uint8_t n = 0;
+    while (n < EDGE_MAX_RECORDS && edge_tail != edge_head) {
+      uint8_t *r = m + 2 + n * EDGE_RECORD;
+      r[0] = edge_info[edge_tail];
+      putU32(r + 1, edge_t_us[edge_tail]);
+      edge_tail = (edge_tail + 1) % EDGE_RING;
+      n++;
+    }
+    m[0] = STREAM_EDGES;
+    m[1] = lost > 255 ? 255 : (uint8_t)lost;
+    if (!vndSend(VND_STREAM, 0, m, 2 + n * EDGE_RECORD)) return;
+    noInterrupts();
+    edges_dropped_unsent -= (lost > 255 ? 255 : lost);
+    interrupts();
+  }
+}
+
 void vndPassthroughExit(const char *why) {
   RS485_SERIAL.flush();
   vnd_passthrough = false;
@@ -1897,7 +1962,9 @@ void vndPassthroughExit(const char *why) {
 void vndReset() {
   vnd_txq_tail = vnd_txq_count = 0;
   vnd_rx_open = false;
-  vnd_host = vnd_stream_on = false;
+  vnd_host = vnd_stream_on = vnd_stream_edges = false;
+  edges_on = false;
+  edge_tail = edge_head;
   vnd_stream_n = 0;
   host_frame_seen = false;
   if (vnd_passthrough) vndPassthroughExit("USB reset");
@@ -1976,7 +2043,8 @@ void vndCommand(uint8_t txn, const uint8_t *m, uint16_t len) {
       r[14] = KP_CONFIG_VERSION;
       r[15] = readPlayerId();
       r[16] = (cfg_was_reset ? 0x01 : 0) | (vnd_stream_on ? 0x02 : 0) |
-              (vnd_passthrough ? 0x04 : 0) | (cfg_unsaved || lights_unsaved ? 0x08 : 0);
+              (vnd_passthrough ? 0x04 : 0) | (cfg_unsaved || lights_unsaved ? 0x08 : 0) |
+              (vnd_stream_edges ? 0x10 : 0);
       kp_put_u16(r + 17, present);
       r[19] = terminationCode(got, term, &r[20]);
       vndRespond(txn, r, 21);
@@ -2032,6 +2100,17 @@ void vndCommand(uint8_t txn, const uint8_t *m, uint16_t len) {
       if (a[1] != 0) { r[1] = 1; vndRespond(txn, r, 2); break; }   // raw is the only mode yet
       vnd_stream_on = a[0] != 0;
       vnd_stream_n = 0;
+      r[1] = 0;
+      vndRespond(txn, r, 2);
+      break;
+    case CMD_EDGE_STREAM:
+      if (n < 1) { vndError(txn, code, ERR_LENGTH); break; }
+      noInterrupts();
+      edges_on = a[0] != 0;
+      edge_tail = edge_head;           // nothing from before it was asked for
+      edges_dropped_unsent = 0;
+      interrupts();
+      vnd_stream_edges = edges_on;
       r[1] = 0;
       vndRespond(txn, r, 2);
       break;
@@ -2234,6 +2313,7 @@ void vndService() {
     }
   }
   vndStreamFlush();
+  vndEdgeFlush();
   vndPump();
 }
 
@@ -2272,6 +2352,10 @@ void vndReport() {
   Serial.print(vnd_stream_on ? "ON" : "off");
   Serial.print(" (records dropped ");
   Serial.print(vnd_stream_dropped);
+  Serial.print(")  edges ");
+  Serial.print(vnd_stream_edges ? "ON" : "off");
+  Serial.print(" (lost ");
+  Serial.print(edges_dropped);
   Serial.print(")  passthrough ");
   Serial.print(vnd_passthrough ? "ON" : "off");
   bool host_leds = host_frame_seen && (int32_t)(millis() - host_frame_ms) < (int32_t)HOST_FRAME_HOLD_MS;

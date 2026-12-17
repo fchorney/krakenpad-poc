@@ -1,6 +1,18 @@
 # Timestamped input events — FUTURE IDEA (firmware/software)
 
-> **STATUS: IDEA, jotted 2026-08-06.** Not designed, not scheduled. Zero
+> **STATUS 2026-12-17: first version built, not yet flashed or measured**
+> (USB protocol 6). The master stamps each press and release in the INT ISR
+> and streams them (`docs/USB_PROTOCOL.md` → edge stream); the config app's
+> Tester matches the master's clock to the host's with clock probes (best of
+> four every 2 s, a line fitted through the last 60) and can judge a run by the
+> pad's stamps or by the joystick report, and shows the difference
+> (`docs/TESTER.md` → "Pad clock"). The edges ride the vendor interface, not
+> the joystick report, so a game that reads only the joystick is unchanged.
+> Not done: SDK-side clock sync for other programs, the game integration, the
+> drift question over a long session. Everything below is the original idea
+> and its open questions.
+>
+> **Original status: IDEA, jotted 2026-08-06.** Not designed, not scheduled. Zero
 > hardware impact — this is entirely firmware (master) + host-side protocol.
 > Captured so it isn't lost; design it when the USB protocol work starts.
 > Related: `docs/USB_PROTOCOL.md`, the USB polling-rate notes in `CLAUDE.md`.

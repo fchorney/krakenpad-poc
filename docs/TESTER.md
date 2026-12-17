@@ -212,6 +212,33 @@ afterwards).
 - **Later rules (ideas, 2026-12-16):** an arrow often missed or late → make it
   more sensitive (the user's example); debounce changes.
 
+## Pad clock (built 2026-12-17, to test `TIMESTAMPED_INPUT.md`)
+
+Built and unit-tested; **not yet flashed or tried on the pad**. Needs master
+firmware with USB protocol 6 (the SDK refuses older masters).
+
+- **Settings** (Play, "Step times"): *Compare with the pad's clock* (on by
+  default) and *Judge by it* (off). Not used for A/B trials or the autoplayer.
+- **How:** the master stamps each press and release in its INT ISR. A watcher
+  thread per pad sends a burst of 4 clock probes every 2 s, keeps the one with
+  the shortest round trip, and fits a line through the last 60 (master µs →
+  host ns; a slope further than 500 ppm from 1 is thrown out as a bad fit).
+  Each edge is mapped to the host clock, then to song time like any report.
+- **Results, "Pad clock":** each step is matched (same panel and direction,
+  within 100 ms) to the report change for it; shows how long after the step the
+  joystick report reached the kernel, and how long after it the program read
+  the vendor packet (median, p95, max, sd), the clock match (probes, best round
+  trip, scatter around the line, drift in ppm), steps seen only one way, edges
+  the master dropped and edges it noticed late.
+- **What to read from it:** the sd of "report after the step" is the transport
+  jitter that device stamps remove; the clock match's scatter is the error that
+  they add. Stamps are better only if the second is well under the first.
+- **Files:** `pad-times.csv` per run (the pad's time on the song's clock, panel,
+  event, report and packet delay), `step_clock` in `session.yaml`, and a
+  `pad_clock` block with the figures.
+- **Bench check:** `tools/pad_cmd.py edges` prints the raw edges with the gap
+  to the one before, for the spacing of two feet.
+
 ## Linux (built 2026-12-16, for the dancebox)
 
 - **Audio** (`audio/alsa.rs`): the default card's hardware device (`plughw`,

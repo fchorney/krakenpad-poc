@@ -354,6 +354,7 @@ byte 0 is a code saying which one it is; the tables below give the rest.
 | 0x15 | Get lights (added 2026-12-16) | — | lights version u8 (1), the 14-byte block (below), flags u8 (bit 0 the underglow shows a host's frame, bit 1 unsaved) |
 | 0x16 | Apply lights | version u8 + 14-byte block | status u8: 0 applied, 1 unknown version, 2 invalid. **Not saved**. A new stored colour replaces a host's underglow frame |
 | 0x17 | Save lights | — | status u8: 0 saved, 3 EEPROM read-back didn't match. Saving stalls the master: not during gameplay |
+| 0x18 | Edge stream (added 2026-12-17) | on u8 | status u8 0. Turning it on or off empties the master's edge ring. Off at connect and after a USB reset |
 
 **Light settings block** (`firmware/shared/lights.h`, 14 bytes): the panels'
 colour correction, the underglow's (each: gain R, G, B with 255 = as sent;
@@ -361,6 +362,9 @@ saturation in percent, 0–200; gamma in tenths, 10–40), the underglow's store
 colour R, G, B, and its strips' byte order (0 RGB, 1 RBG, 2 GRB, 3 GBR, 4 BRG,
 5 BGR). Defaults: no correction, underglow off, BRG. Reset config resets these
 too.
+
+**Protocol 6 (2026-12-17)** added the timestamped press edge stream (`0x18`
+and stream `0xC3`, below); device info flag bit 4 is "edge stream on".
 
 **Protocol 5 (2026-12-16)** added the light settings and built the underglow
 frame. Device info's unsaved flag covers both.
@@ -395,8 +399,22 @@ before reading the rest: another version may lay it out differently.
 | 0xC2 | FSR | **protocol 3** (2026-10-22): up to 2 records of 22 bytes: panel u8, master µs u32, then the panel's `'f'` payload (raw u16 ×4, tare u16 ×4, mask u8; `docs/RS485_PROTOCOL.md`). Tares are 0xFFFF from panel firmware that predates them |
 | ~~0xC1~~ | ~~FSR raw~~ | ~~up to 4 records of 14 bytes (decided above)~~; protocol 2, replaced by 0xC2 |
 
+| 0xC3 | Press edges (protocol 6) | lost u8, then up to 11 records of 5 bytes: panel and flags u8 (bits 0–3 the panel, `0x10` down, `0x20` found late by the 1 kHz check, not the interrupt), master µs u32 |
+
 Master timestamps are u32 µs and wrap every ~71.6 minutes; the SDK unwraps
-them.
+them. (Edge times are left as the master's u32: a host subtracts them from a
+clock probe's with `wrapping_sub`.)
+
+**Edge stream as built (2026-12-17; not yet flashed or measured).** Each INT
+ISR takes `micros()` on entry, before the 10 µs qualify wait, and a qualified
+change is put in a 64-slot ring with its panel and direction. `loop()` sends
+the ring as `0xC3` packets whenever the transmit queue is under half full; the
+joystick report is untouched and goes out first as before. A full ring drops
+the newest edge and counts it, and the count (capped at 255 per packet) rides
+in the next packet's *lost* byte. A line the 1 kHz check had to correct is
+sent as a *found late* edge stamped when it was noticed. `micros()` has 1 µs
+resolution. The stamp is taken at ISR entry, so it includes any wait behind a
+higher-priority interrupt but not the 10 µs qualify delay.
 
 ### As built (2026-10-20; first run on master #2 + nine panels 2026-10-20, everything without a person at the bench)
 

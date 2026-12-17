@@ -13,6 +13,7 @@ use super::ab::{self, Switcher};
 use super::autoplay::Edge;
 use super::beats::{self, CALIBRATION_MAX_SD, CALIBRATION_STEPS, COUNT_IN, Stats, Tap};
 use super::chart::Note;
+use super::devtime;
 use super::engine::{self, DeviceDesc, Engine, PlaySetup};
 use super::judge::{Grade, State};
 use super::play::{Ask, PlaySettings, Results, Trial};
@@ -127,6 +128,7 @@ impl TesterPage {
                 && let Some(run) = self.run.take()
             {
                 let f = st.faults;
+                let pad_clock = play.comparison();
                 let outcome = Outcome {
                     complete: play.judge.finished(),
                     no_host_time: f.no_host_time,
@@ -135,6 +137,7 @@ impl TesterPage {
                     audio_times_lost: f.anchors_lost,
                     pad_changes_missed: f.missed_reports,
                     error: st.error.clone(),
+                    pad_clock: pad_clock.clone(),
                 };
                 let saved = session::folder()
                     .ok_or_else(|| "no folder to keep it in".to_owned())
@@ -145,8 +148,13 @@ impl TesterPage {
                             &outcome,
                             &run.files,
                             &play.judge,
-                            &play.edges,
-                            &play.readings,
+                            &session::Logs {
+                                edges: &play.edges,
+                                readings: &play.readings,
+                                pad_times: pad_clock
+                                    .as_ref()
+                                    .map(|c| devtime::csv(c, |ns| st.song_ms(ns))),
+                            },
                         )
                     });
                 let report = report(&play.judge, &play.edges, run.pulse);
@@ -167,6 +175,8 @@ impl TesterPage {
                         suggestions,
                         pad: run.pad.map(|p| p.0),
                         trial: None,
+                        pad_clock,
+                        judged_by_pad: run.info.step_clock == "pad",
                     },
                     run.trial,
                     play.edges.clone(),
@@ -249,9 +259,22 @@ impl TesterPage {
             .filter(|c| c.settings.repress)
             .map(|c| c.settings.repress_pulse_ms)
             .max();
-        let setup = s
+        let mut setup = s
             .play
-            .setup(s.bpm, offset, self.pad.clone(), self.sim, chosen);
+            .setup(s.bpm, offset, self.pad.clone(), self.sim, chosen.clone());
+        let (keep, judge) = s.play.pad_clock();
+        if keep && setup.autoplay.is_none() && !chosen.is_empty() {
+            match devtime::Watcher::start(&chosen) {
+                Ok(w) => {
+                    setup.device = Some(w);
+                    setup.by_device = judge;
+                }
+                Err(e) => {
+                    self.error = Some(format!("can't get the pad's own step times: {e}"));
+                    return;
+                }
+            }
+        }
         let info = s
             .play
             .info(s.bpm, offset, s.visual_offset, device, self.sim);
@@ -313,11 +336,14 @@ impl TesterPage {
             sensors: vec![pad.clone()],
             switches: chart.switches.clone(),
             switch: Some(switcher.sender()),
+            device: None,
+            by_device: false,
         };
         let mut info = s
             .play
             .info(last.bpm, offset, s.visual_offset, device, self.sim);
         info.trial = Some(suggestion.what.clone());
+        info.step_clock = "report".to_owned();
         // Either side may pulse; the change may be what turns re-press on.
         let pulse = changed
             .settings

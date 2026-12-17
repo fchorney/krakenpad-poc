@@ -39,6 +39,8 @@ Usage: python3 tools/pad_cmd.py <command> [args]   (-h for the list)
   selftest                    slot <-> panel-ID self-test (the console's I)
   zero                        zero bus counters, master and panels
   clock [N]                   clock probe: round trip and offset
+  edges [SECONDS]             press and release edges as the master stamped them,
+                              with the gap to the one before (µs)
   leds R G B [SECONDS]        host LED frames, one colour, at 60 Hz
   bus-h PANEL                 passthrough check: send 'H' to one panel
   events [SECONDS]            print events as they arrive
@@ -73,7 +75,7 @@ PRODUCT = "KrakenPad"
 VENDOR_PAGE, VENDOR_USAGE = 0xFF00, 0x0001
 PANEL_NAME = ["UL", "U", "UR", "L", "C", "R", "DL", "D", "DR"]
 
-PROTOCOL = 5                   # 5: light settings, underglow (2026-12-16)
+PROTOCOL = 6                   # 6: timestamped press edges (2026-12-17); 5: light settings, underglow
 HEADER = 5
 IN_PACKET = 64                 # master -> host, both speeds
 SPEED = {0: "Full Speed (12 Mbit/s)", 1: "High Speed (480 Mbit/s)"}
@@ -94,6 +96,9 @@ ERRORS = {1: "unknown command", 2: "bad length", 3: "busy / not now", 4: "not su
 EVT_PRESENCE, EVT_CONFIG_RESULT, EVT_CONFIG_RESET, EVT_BUS_FRAME = 0x81, 0x82, 0x83, 0x84
 STREAM_FSR = 0xC2              # records: panel, master us, raw x4, tare x4, mask
 STREAM_RECORD = 22
+EDGE_STREAM = 0x18             # cmd: on u8
+STREAM_EDGES = 0xC3            # lost u8, then records: panel|0x10 down|0x20 resync, master us u32
+EDGE_RECORD = 5
 REBOOT_MAGIC = b"BOOT"
 
 CONFIG_VERSION = 3             # 3: packed channels, re-press, pad settings (2026-12-16)
@@ -660,6 +665,41 @@ def cmd_zero(pad, a):
     print("queued: zeroes in the next poll slot")
 
 
+def cmd_edges(pad, a):
+    """Each press and release as the master's interrupt stamped it."""
+    state = {"prev": None, "n": 0, "lost": 0}
+
+    def on_other(kind, msg):
+        if kind != STREAM or msg[0] != STREAM_EDGES:
+            print_other(kind, msg)
+            return
+        state["lost"] += msg[1]
+        for k in range((len(msg) - 2) // EDGE_RECORD):
+            r = msg[2 + k * EDGE_RECORD: 2 + (k + 1) * EDGE_RECORD]
+            us = u32(r, 1)
+            gap = "" if state["prev"] is None else f"  +{(us - state['prev']) & 0xFFFFFFFF} us"
+            state["prev"] = us
+            state["n"] += 1
+            print(f"{us:>12} us  {PANEL_NAME[r[0] & 0x0F]:>2} "
+                  f"{'press  ' if r[0] & 0x10 else 'release'}"
+                  f"{' (noticed late)' if r[0] & 0x20 else ''}{gap}")
+
+    pad.command(EDGE_STREAM, bytes([1]))
+    pad.start_reader()
+    t_end = time.monotonic() + a.seconds
+    try:
+        while time.monotonic() < t_end:
+            m = pad.read_message(50)
+            if m:
+                on_other(m[0], m[2])
+    except KeyboardInterrupt:
+        pass
+    finally:
+        pad.stop_reader()
+        pad.command(EDGE_STREAM, bytes([0]), on_other=on_other)
+    print(f"{state['n']} edges, {state['lost']} lost by the master")
+
+
 def cmd_clock(pad, a):
     rtts, offsets, turns = [], [], []
     for _ in range(a.n):
@@ -798,6 +838,9 @@ def main():
     s.set_defaults(fn=cmd_mode)
     sub.add_parser("selftest").set_defaults(fn=cmd_selftest)
     sub.add_parser("zero").set_defaults(fn=cmd_zero)
+    s = sub.add_parser("edges")
+    s.add_argument("seconds", type=float, nargs="?", default=10)
+    s.set_defaults(fn=cmd_edges)
     s = sub.add_parser("clock")
     s.add_argument("n", type=int, nargs="?", default=50)
     s.set_defaults(fn=cmd_clock)

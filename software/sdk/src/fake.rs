@@ -16,7 +16,7 @@ use crate::groups::GROUPS_LEN;
 use crate::lights::{LIGHTS_LEN, LIGHTS_VERSION, Lights, UNDERGLOW_GROUPS};
 use crate::protocol::{
     self, Feed, IN_PACKET, KIND_CMD, KIND_EVENT, KIND_RESP, KIND_STREAM, OUT_PACKET_MAX,
-    OUT_PACKET_MIN, RESP_ERROR, Reassembler, STREAM_FSR, cmd, evt,
+    OUT_PACKET_MIN, RESP_ERROR, Reassembler, STREAM_EDGES, STREAM_FSR, cmd, evt,
 };
 use crate::transport::{Bootloader, Link, Opener};
 
@@ -47,6 +47,7 @@ pub(crate) struct FakeMaster {
     pub underglow: Option<Vec<u8>>,
     pub host_seen: bool,
     pub stream_on: bool,
+    pub edges_on: bool,
     pub unplugged: bool,
     pub clock_us: u32,
     pub to_host: VecDeque<Vec<u8>>,
@@ -102,6 +103,7 @@ impl Default for FakeMaster {
             underglow: None,
             host_seen: false,
             stream_on: false,
+            edges_on: false,
             unplugged: false,
             clock_us: 10_000,
             to_host: VecDeque::new(),
@@ -150,7 +152,10 @@ impl FakeMaster {
         r.extend([
             CONFIG_VERSION,
             player,
-            self.was_reset as u8 | (self.stream_on as u8) << 1 | (self.unsaved as u8) << 3,
+            self.was_reset as u8
+                | (self.stream_on as u8) << 1
+                | (self.unsaved as u8) << 3
+                | (self.edges_on as u8) << 4,
         ]);
         r.extend(self.present.to_le_bytes());
         // The switch is on DR (8), last in chain order: terminated while it
@@ -179,6 +184,17 @@ impl FakeMaster {
             m.extend(v.to_le_bytes());
         }
         m.push(mask);
+        self.send(KIND_STREAM, 0, &m);
+    }
+
+    /// A press or release, stamped with the master's clock as it is now.
+    #[allow(dead_code)]
+    pub fn edge(&mut self, panel: u8, down: bool) {
+        if !self.edges_on {
+            return;
+        }
+        let mut m = vec![STREAM_EDGES, 0, panel | (down as u8) << 4];
+        m.extend(self.clock_us.to_le_bytes());
         self.send(KIND_STREAM, 0, &m);
     }
 
@@ -247,6 +263,10 @@ impl FakeMaster {
             cmd::STREAM => {
                 self.stream_on = m[1] != 0;
                 vec![code, (m[2] != 0) as u8]
+            }
+            cmd::EDGE_STREAM if m.len() == 2 => {
+                self.edges_on = m[1] != 0;
+                vec![code, 0]
             }
             cmd::RESET_CONFIG => {
                 self.config = PadConfig::default().to_bytes();

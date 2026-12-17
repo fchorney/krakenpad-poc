@@ -13,6 +13,8 @@ pub mod autoplay;
 pub mod beats;
 pub mod chart;
 pub mod clock;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub mod devtime;
 pub mod input;
 pub mod judge;
 pub mod patterns;

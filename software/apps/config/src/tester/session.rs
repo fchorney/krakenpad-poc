@@ -16,6 +16,7 @@ use serde::Serialize;
 
 use super::autoplay::Edge;
 use super::chart::{Foot, Kind, ROWS_PER_BEAT};
+use super::devtime::Comparison;
 use super::judge::{Grade, HoldState, Judge, State};
 use crate::files::{self, Contents};
 use crate::groups;
@@ -60,6 +61,9 @@ pub struct Info {
     pub autoplay: bool,
     /// The change an A/B run tried: the chart four times, A B A B.
     pub trial: Option<String>,
+    /// What timed the steps the judge saw: the joystick reports ("report") or
+    /// the pad's own stamps ("pad").
+    pub step_clock: String,
 }
 
 /// How it went.
@@ -73,6 +77,8 @@ pub struct Outcome {
     pub audio_times_lost: u64,
     pub pad_changes_missed: u64,
     pub error: Option<String>,
+    /// The pad's step times against the reports', if they were kept.
+    pub pad_clock: Option<Comparison>,
 }
 
 #[derive(Serialize)]
@@ -198,6 +204,14 @@ pub fn pad_file(pad: &Pad) -> Option<(u8, String)> {
     Some((pad.player(), files::to_yaml(&contents)))
 }
 
+/// What a run recorded.
+pub struct Logs<'a> {
+    pub edges: &'a [Edge],
+    pub readings: &'a [Reading],
+    /// The pad's step times against the reports', as a file.
+    pub pad_times: Option<String>,
+}
+
 /// Writes a run into a new folder under `base`, named for now.
 pub fn save(
     base: &Path,
@@ -205,9 +219,13 @@ pub fn save(
     outcome: &Outcome,
     pads: &[(u8, String)],
     judge: &Judge,
-    edges: &[Edge],
-    readings: &[Reading],
+    logs: &Logs,
 ) -> Result<PathBuf, String> {
+    let Logs {
+        edges,
+        readings,
+        pad_times,
+    } = logs;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
@@ -228,6 +246,7 @@ pub fn save(
         ("judgements.csv".into(), judgements(judge)),
         ("telemetry.csv".into(), telemetry(readings)),
     ];
+    all.extend(pad_times.clone().map(|t| ("pad-times.csv".to_owned(), t)));
     all.extend(
         pads.iter()
             .map(|(player, text)| (format!("pad-P{}.yaml", player + 1), text.clone())),

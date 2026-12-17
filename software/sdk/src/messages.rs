@@ -311,6 +311,49 @@ pub enum LedMode {
     SensorTest = 2,
 }
 
+/// One press or release as the master's interrupt saw it
+/// (`docs/TIMESTAMPED_INPUT.md`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PressEdge {
+    pub panel: u8,
+    /// A press; false is a release.
+    pub down: bool,
+    /// Found by the master's 1 kHz check, not an interrupt: the time is when
+    /// it noticed, not when the edge happened.
+    pub resync: bool,
+    /// The master's µs clock; wraps every 71.6 minutes, so subtract with
+    /// `wrapping_sub` against a [`ClockProbe`] time.
+    pub master_us: u32,
+}
+
+/// What one packet of the edge stream held, with the host clock when it was
+/// read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EdgeBatch {
+    /// The caller's clock (given to [`Pad::watch_edges`](crate::Pad::watch_edges))
+    /// when the SDK read the packet.
+    pub received: u64,
+    /// Edges the master lost before this packet, because its ring was full.
+    pub lost: u8,
+    pub edges: Vec<PressEdge>,
+}
+
+pub(crate) fn parse_edge_records(m: &[u8]) -> Option<(u8, Vec<PressEdge>)> {
+    let (&lost, rest) = m.get(1..)?.split_first()?;
+    let edges = rest
+        .as_chunks::<{ crate::protocol::EDGE_RECORD }>()
+        .0
+        .iter()
+        .map(|r| PressEdge {
+            panel: r[0] & 0x0F,
+            down: r[0] & 0x10 != 0,
+            resync: r[0] & 0x20 != 0,
+            master_us: u32_at(r, 1),
+        })
+        .collect();
+    Some((lost, edges))
+}
+
 /// One clock probe: for matching the host's clock to the master's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClockProbe {
@@ -373,13 +416,13 @@ mod tests {
     #[test]
     fn device_info_layout() {
         let m = [
-            0x01, 5, 1, 64, 0, 0x00, 0x04, 0, 1, 0, 0x78, 0x56, 0x34, 0x12, 1, 2, 0x09, 0xFF, 0x01,
+            0x01, 6, 1, 64, 0, 0x00, 0x04, 0, 1, 0, 0x78, 0x56, 0x34, 0x12, 1, 2, 0x09, 0xFF, 0x01,
             0, 8,
         ];
         let d = DeviceInfo::parse(&m).unwrap();
         assert_eq!(
             (d.protocol_version, d.usb_speed, d.firmware_version),
-            (5, UsbSpeed::High, (0, 1, 0))
+            (6, UsbSpeed::High, (0, 1, 0))
         );
         assert_eq!((d.in_packet, d.out_packet), (64, 1024));
         assert_eq!(d.build_tag, 0x12345678);
@@ -425,6 +468,44 @@ mod tests {
         );
         assert_eq!(c.config_state, ConfigState::Absent);
         assert_eq!(s.panels[1].build_tag, Some(0xE3707C2E));
+    }
+
+    #[test]
+    fn edge_records() {
+        let m = [
+            crate::protocol::STREAM_EDGES,
+            2,
+            0x14,
+            0x10,
+            0x27,
+            0,
+            0,
+            0x28,
+            0xFF,
+            0xFF,
+            0xFF,
+            0xFF,
+        ];
+        let (lost, e) = parse_edge_records(&m).unwrap();
+        assert_eq!(lost, 2);
+        assert_eq!(
+            e,
+            [
+                PressEdge {
+                    panel: 4,
+                    down: true,
+                    resync: false,
+                    master_us: 10000
+                },
+                PressEdge {
+                    panel: 8,
+                    down: false,
+                    resync: true,
+                    master_us: u32::MAX
+                },
+            ]
+        );
+        assert!(parse_edge_records(&[crate::protocol::STREAM_EDGES]).is_none());
     }
 
     #[test]
